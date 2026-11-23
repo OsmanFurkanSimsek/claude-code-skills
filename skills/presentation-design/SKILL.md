@@ -122,6 +122,31 @@ them isn't finished:
      use each product's real team and owner, and write the audience's real team name under
      "Participants", not a general phrase.
 
+- **Lessons from video decks (decks that are watched with narration, not presented live):**
+  1. *Numbers:* show the logic between two numbers on one slide (if it confuses you, it will confuse
+     the audience); an exponential rise arrives step by step at a pace the eye can follow; a large
+     waste is shown at full size, not divided down per person until it looks small.
+  2. *A graphic that could confuse is cut, not explained.* Side information that does not serve the
+     slide's purpose is cut too, even when you added it yourself.
+  3. *Reasons are told in the viewer's words:* a plain cause ("workers were needed, an army was
+     needed"). The scholar behind the idea goes in the source note, not on the slide.
+  4. *A timeline shows the whole flow,* not only its near end (for example language, writing,
+     printing, then the present). The last picture of a slide never sets up a premise the talk will
+     not keep.
+  5. *Maps show internationally recognized borders.* The suffering of real people is told in plain
+     words, not in a quotation.
+  6. *No agenda slide in a video deck* (the agenda rule under "Structure and process" is for live
+     talks). A person shown on a slide is introduced when first shown. The result never appears
+     before its cause. Examples come in time order.
+  7. *Real things are real photos:* a machine or a building is a real photo whose license you have
+     read, not a dashed outline or an icon; every symbol is an everyday object a stranger
+     recognizes at once. A dashed placeholder is only for a file that has not arrived yet. When a
+     drawn animation ends on a picture you already have, it turns into that picture in the same
+     place on the same click.
+  8. *A film or a window on a slide is never blank or silent:* play every film with its sound on its
+     own click before hand-over. Do not use a film that has someone else explain what the speaker
+     explains.
+
 - **Purpose comes first and returns at the end.** The "why are we doing this" slide (the deck's
   strongest purpose picture or animation) is never saved for the end: it opens the first section
   right after the agenda, and the technical explanation follows it. The agenda is 2-3 plain
@@ -265,6 +290,12 @@ them isn't finished:
   shovel has a shaft, a grip and a blade) and sits in the hand. Zoom in on every drawn figure in a
   screenshot before handing over. The punchline of a joke goes in a speech bubble that points at the
   speaker, and the animation plays the joke.
+- **Check every drawing at full size, on every click.** A tool is held the way the story says; hands
+  grip like real hands; a photo shows the exact action named (the Enter key, not Esc). Faces carry
+  the moment's feeling (happy at a gain, sad at a loss, angry at a threat). No character stands idle,
+  vanishes or reappears; a stall has a seller, and people react to what the click shows.
+- **Write an analogy's rules once:** what stands for what, what moves, what never moves. Check every
+  slide that uses the analogy against those rules (a pool that is meant to be stable stays stable).
 - **No captions that describe the slide's own parts** ("The name", "Channel picture"). A slide says
   what it is for at first glance: the question comes before the numbers.
 - **Promise nothing that is not decided.** No "next part" or "coming soon" announcement for a topic
@@ -275,6 +306,11 @@ them isn't finished:
   (`scrollHeight`/`scrollWidth`), a clean console, and re-run the forbidden-word and trailing-period
   sweep. Wait 2-3 seconds before the screenshot so counter animations finish. Fullscreen (`F`)
   can't be exercised in a headless browser - the presenter tries that by hand.
+- **Check the deck where it will be watched.** If it will be watched on a phone, view every changed
+  slide at phone size in WebKit (Safari's engine) as well; a stray element can show up only there.
+- **Before the first hand-over, a fresh full-size audit of every click:** each slide on its own,
+  one by one (keep / polish / redraw), the previous version backed up, and a per-slide "restore the
+  old one" choice on the review page. Do not leave it to a later round.
 
 ## Visual language
 
@@ -423,7 +459,9 @@ Every time you get feedback on a presentation:
    calls (talk length, which topics to cover, how many slides) never belong here - only
    generalizable STYLE principles do (visual weight, animation, minimal text, punchy titles,
    delivery format). Keep this file GENERIC.
-1. Update the deck and the script (bump the version number).
+1. Update the deck and the script (bump the version number). A fix changes only the spot the
+   client named and starts from the version they saw; an edit that breaks a neighbouring detail is
+   worse than no edit.
 2. If the feedback generalizes into a reusable principle, add it to this SKILL.md - icon, logo,
    visual, and typography mistakes especially get written down explicitly as "past mistakes" so
    they don't repeat.

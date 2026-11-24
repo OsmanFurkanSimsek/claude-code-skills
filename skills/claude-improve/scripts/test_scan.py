@@ -46,6 +46,17 @@ def test_notion_one_upload_header_is_not_a_secret(cmd, upload_only):
     assert scan.is_upload_header_only(cmd) == upload_only
 
 
+@pytest.mark.parametrize("cmd,hit", [
+    ('curl -H "api' + '-key: fake-key-123" https://x', False),     # 11-24: a made-up probe key
+    ("export api_key=dummy_value_42", False),
+    ('curl -H "api' + '-key: ' + "q7" * 8 + '" https://x', True),  # a real-looking value still counts
+    ("export api_key=fake" + "q7" * 8 + "x;", False),               # starts with fake, ends at a separator
+    ("export api_key=" + "q7" * 6 + "fake1", True),                 # "fake" inside, not at the start
+])
+def test_made_up_test_values_are_not_secrets(cmd, hit):
+    assert bool(scan.SECRET.search(cmd)) == hit
+
+
 def line(**o):
     return json.dumps(o)
 

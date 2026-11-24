@@ -57,7 +57,9 @@ CORRECTION = re.compile(
     r"you forgot|you missed|don'?t (do|ask|schedule|use)|stop (doing|asking)|still not|instead of|"
     r"I already|as I said|every time|keep (doing|asking|forgetting)|"
     # 2026-11-18: a pushback worded as a misunderstanding or an excuse was missed
-    r"misunderstand|misunderstood|an excuse|not my problem)", re.I)
+    r"misunderstand|misunderstood|an excuse|not my problem|"
+    # 2026-11-24: "I don't want you to wait until tomorrow" (CI-77, be4dcc7a 11-23 13:33) was missed
+    r"I don'?t want you to|don'?t (wait|leave)\b)", re.I)
 # Owner asks about the time left while work runs (a pattern count, ledger key owner.time_asks).
 TIME_ASK = re.compile(r"\b(how far are you|how long (will|does|is|do)|how much (more )?time|when will (it|you|this|that)|"
                       r"your estimate|time left|time estimate|take a long time|are you (still )?(working|active|there|running)\b|"
@@ -139,7 +141,8 @@ SECRET = re.compile(
     r"(sk[-]ant[-][\w-]{10,}|gh[p]_\w{20,}|github[_]pat_\w{20,}|xo[x][baprs]-[\w-]{10,}|A[K]IA[0-9A-Z]{16}|apify_api_\w{10,}"
     r"|Bearer\s+[\w.~+/-]{16,}"
     r"|\b[\w-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key)[\w-]*[\"']?\s*[=:]\s*[\"']?"
-    r"(?![$%<{(\[])(?=[^\s\"'&;|,]*\d)[^\s\"'&;|,]{12,})", re.I)   # a literal value with a digit, not $VAR/<placeholder>
+    r"(?![$%<{(\[])(?!(?:fake|dummy|example|placeholder)[\w-]*(?:[\s\"'&;|,]|$))"   # a made-up test value (11-24: fake-key-123)
+    r"(?=[^\s\"'&;|,]*\d)[^\s\"'&;|,]{12,})", re.I)   # a literal value with a digit, not $VAR/<placeholder>
 
 
 UPLOAD_URL = re.compile(r"https://api\.notion\.com/v1/mcp/file_uploads/[\w-]+/send\b")

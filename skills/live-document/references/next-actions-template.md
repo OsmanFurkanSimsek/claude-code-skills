@@ -52,6 +52,10 @@ archive folder is the full history.
    click, type, look at). Where relevant, say what the user should see if it worked. Same bar as
    the chat Steps rule: "configure the connector" is a bug; spell out every click.
 
+**Pictures:** a page that carries a decision, a status or numbers gives each question one small offline picture
+(status bar, before / after, inline SVG flow, option cards, mini bars), placed between the TLDR and the steps.
+Snippets and the rule: `next-actions-visuals.md` next to this file; charts from data also follow the `dataviz` skill.
+
 ## The .html template
 
 Fill every `{{...}}` slot; repeat the `<li>` block once per step (the "You should see" span is

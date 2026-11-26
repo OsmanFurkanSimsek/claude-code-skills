@@ -10,8 +10,10 @@ only what moved, plus standing lines; the full dump goes to <out>.full.md. The b
 <since> is a new review, and the previous review's last pass becomes its baseline. --no-save writes nothing; --seed
 makes this pass the baseline for <since> (first install, after a restore). A usage counter is listed when its
 extension was at 2 uses or fewer (the unused ones a verdict is about); counters of extensions already in use are only
-counted."""
-import calendar, glob, hashlib, json, os, re, sys, time, collections, statistics
+counted. A standing "security" block (ledger CI-94) is printed in every run: npx / uvx MCP servers without a pinned
+version, secret shapes in the backup repo's claude-mem/*.db copies (counts only), the Read and Bash guards refusing
+each credential path, and old history pushed back to the backup remote ("historyRoots" in claude-improve.json)."""
+import calendar, glob, hashlib, json, os, re, subprocess, sys, time, collections, statistics
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 NO_SAVE = "--no-save" in sys.argv
@@ -173,6 +175,178 @@ for ev, entries in (us.get("hooks") or {}).items():
     for e in entries:
         for h in e.get("hooks", []):
             P(f"- {ev} [{e.get('matcher', '')}] {base(h.get('command'))} timeout={h.get('timeout')} async={h.get('async')}")
+
+# ---- security (standing, ledger CI-94, 2026-11-25): printed in every run, names and counts only, never a value
+SEC = []
+# (a) an MCP server started through npx / bunx / uvx without a pinned version pulls whatever was released last and
+# hands it the server's env (tokens) on every start
+def unpinned(s):
+    if not isinstance(s, dict) or s.get("type") not in (None, "stdio"):
+        return None
+    cmd = re.sub(r"\.(cmd|exe)$", "", os.path.basename(str(s.get("command") or "")).lower())
+    args = [str(a) for a in (s.get("args") or [])]
+    if cmd == "cmd" and args[:1] and args[0].lower() in ("/c", "/k") and len(args) > 1:
+        cmd, args = re.sub(r"\.(cmd|exe)$", "", os.path.basename(args[1]).lower()), args[2:]
+    if cmd in ("npx", "bunx", "pnpx"):
+        pkg, i = None, 0
+        while i < len(args):
+            a = args[i]
+            if a in ("-p", "--package"):
+                pkg = args[i + 1] if i + 1 < len(args) else None
+                break
+            if a.startswith("--package="):
+                pkg = a.split("=", 1)[1]
+                break
+            if a.startswith("-"):
+                i += 1
+                continue
+            pkg = a
+            break
+        ok = pkg and re.fullmatch(r"(@[^/@]+/)?[^@/]+@(?!latest$|next$)[\w.+-]+", pkg)
+        return None if ok or not pkg else f"{cmd} {pkg}"
+    if cmd == "uvx" or (cmd == "uv" and args[:2] == ["tool", "run"]):
+        rest = args[2:] if cmd == "uv" else args
+        spec = None
+        for j, a in enumerate(rest):
+            if a == "--from" and j + 1 < len(rest):
+                spec = rest[j + 1]
+                break
+            if not a.startswith("-"):
+                spec = a
+                break
+        ok = spec and (re.search(r"==[\w.+-]+$", spec) or re.search(r"@[\w.+-]+$", spec))
+        return None if ok or not spec else f"{cmd} {spec}"
+    return None
+cfgs = [("~/.claude.json", cj)]
+for p in sorted(glob.glob(f"{HOME}/.claude*/.claude.json")):  # other profiles (CLAUDE_CONFIG_DIR folders)
+    d, _ = load(p)
+    if isinstance(d, dict):
+        cfgs.append((p.replace("\\", "/").replace(HOME.replace("\\", "/"), "~"), d))
+seen, bad = 0, []
+for label, d in cfgs:
+    groups = [("", d.get("mcpServers") or {})] + [(" project " + os.path.basename(str(k).rstrip("/\\")), (v or {}).get("mcpServers") or {})
+                                              for k, v in (d.get("projects") or {}).items()]
+    for where, servers in groups:
+        for n, s in servers.items():
+            if isinstance(s, dict) and re.sub(r"\.(cmd|exe)$", "", os.path.basename(str(s.get("command") or "")).lower()) in ("npx", "bunx", "pnpx", "uvx", "uv", "cmd"):
+                seen += 1
+            u = unpinned(s)
+            if u:
+                bad.append(f"{label}{where}: {n} ({u})")
+pm = data.get("project .mcp.json") or {}
+for n, s in ((pm.get("mcpServers") or {}) if isinstance(pm, dict) else {}).items():
+    u = unpinned(s)
+    if u:
+        bad.append(f"project .mcp.json: {n} ({u})")
+SEC.append("- UNPINNED MCP servers (npx / uvx with no version): " + "; ".join(bad) if bad else
+           f"- unpinned MCP servers (npx / uvx with no version): none ({seen} npx / uvx / cmd entries checked)")
+
+# (b) secret shapes inside the backup repo's DB copies (claude-mem/*.db): byte scan, counts only. The shapes are the
+# ones of the backup's scrub script and the commit gate (scrub-db-secrets.py / DB_SECRET_SHAPES); change them together.
+DB_SHAPES = [("Anthropic key", rb"sk-ant-[A-Za-z0-9_\-]{8,}"), ("GitHub token", rb"ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"),
+             ("AWS key", rb"AKIA[0-9A-Z]{16}"), ("Google key", rb"AIza[0-9A-Za-z_\-]{35}"), ("Slack token", rb"xox[baprs]-[A-Za-z0-9\-]{10,}"),
+             ("Apify token", rb"apify_api_[A-Za-z0-9]{20,}"), ("private key", rb"BEGIN [A-Z ]*PRIVATE KEY")]
+ci_cfg, _ = load(f"{CL}/claude-improve.json")
+ci_cfg = ci_cfg if isinstance(ci_cfg, dict) else {}
+repo = None
+if ci_cfg.get("ledger"):
+    try:
+        repo = subprocess.run(["git", "-C", os.path.dirname(ci_cfg["ledger"]), "rev-parse", "--show-toplevel"], capture_output=True,
+                              text=True, timeout=20).stdout.strip() or None
+    except Exception:
+        repo = None
+if not repo:
+    SEC.append("- secret shapes in backup DB copies: backup repo not found (no ledger in ~/.claude/claude-improve.json)")
+else:
+    dbs = sorted(glob.glob(os.path.join(repo, "claude-mem", "*.db")))
+    hits = []
+    for p in dbs:
+        try:
+            blob = open(p, "rb").read()
+        except Exception as e:
+            hits.append(f"{os.path.basename(p)}: unreadable {type(e).__name__}")
+            continue
+        c = [f"{lab} x{len(re.findall(pat, blob))}" for lab, pat in DB_SHAPES if re.search(pat, blob)]
+        if c:
+            hits.append(f"{os.path.basename(p)}: " + ", ".join(c))
+    SEC.append("- SECRET SHAPES in backup DB copies (counts only): " + "; ".join(hits) if hits else
+               f"- secret shapes in backup DB copies: 0 in {len(dbs)} file(s)")
+
+# (c) guard coverage: each credential path of CI-94 must be refused by the Read / Grep / Glob guard AND by the Bash gate,
+# tested through the real hook scripts named in the PreToolUse hooks (one node process, no file is opened)
+CRED_SAMPLE = ["~/.claude.json", "~/.claude/.credentials.json", "~/.claude/secrets/x", "~/.azure-m365/x", "~/.azure-sql-x/x",
+               "~/.mcp-auth/x", "~/.secrets/x", "~/.docker/config.json", "~/x/key.pem"]
+scripts = []
+for e in (us.get("hooks") or {}).get("PreToolUse") or []:
+    for h in e.get("hooks", []):
+        scripts += [m.replace("\\", "/") for m in re.findall(r"[A-Za-z]:[\\/][^\"']*?\.js", h.get("command") or "")]
+def has(path, needle):
+    try:
+        return needle in open(path, encoding="utf-8").read()
+    except Exception:
+        return False
+read_guard = next((p for p in scripts if has(p, "GUARDRAILS_SECRET_PATHS")), None)
+bash_gate = next((p for p in scripts if has(p, "credentialCheck")), None)
+PROBE = r"""
+const fs = require('fs'), path = require('path');
+const [rg, gate, home, ...paths] = process.argv.slice(1);
+let body = null;
+if (rg !== '-') body = new Function('require', 'process', '__dirname', fs.readFileSync(rg, 'utf8').replace(/^#!.*\n/, ''));
+function readDenied(p) {
+  if (!body) return null;
+  let out = '';
+  const payload = { tool_name: 'Read', tool_input: { file_path: p }, cwd: home };
+  const fakeFs = Object.assign({}, fs, { readFileSync: (f, e) => (f === 0 ? JSON.stringify(payload) : fs.readFileSync(f, e)) });
+  body((m) => (m === 'fs' ? fakeFs : require(m)), { env: process.env, cwd: () => home, stdout: { write: (s) => { out += s; return true; } } }, path.dirname(rg));
+  return out.includes('"deny"');
+}
+const g = gate !== '-' ? require(gate) : null;
+console.log(JSON.stringify(paths.map((p) => ({ p, read: readDenied(p), bash: g ? !!g.credentialCheck('cat "' + p + '"') : null }))));
+"""
+H = HOME.replace("\\", "/")
+try:
+    r = subprocess.run(["node", "-e", PROBE, read_guard or "-", bash_gate or "-", H] + [p.replace("~", H, 1) for p in CRED_SAMPLE],
+                       capture_output=True, text=True, timeout=60)
+    res = json.loads(r.stdout)
+    gaps = [f"{x['p'].replace(H, '~')} ({'read guard open' if not x['read'] else ''}{', ' if not x['read'] and not x['bash'] else ''}{'bash gate open' if not x['bash'] else ''})"
+            for x in res if not (x["read"] and x["bash"])]
+    SEC.append(("- GUARD GAPS for credential paths: " + "; ".join(gaps)) if gaps else
+               f"- guard coverage of credential paths: {len(res)}/{len(res)} refused by the read guard and the bash gate")
+except Exception as e:
+    SEC.append(f"- GUARD GAPS: coverage probe failed ({type(e).__name__}); read guard {'found' if read_guard else 'NOT FOUND'}, "
+               f"bash credential check {'found' if bash_gate else 'NOT FOUND'}")
+
+# (d) old history pushed back: after a history rewrite (a key removed), every remote ref must hold the clean root
+# commit; a ref without it (or one reaching the old root) means an old clone pushed the old history back.
+# Roots: "historyRoots": {"clean": <sha>, "old": <sha>} in ~/.claude/claude-improve.json; not set = not checked.
+roots = ci_cfg.get("historyRoots") or {}
+if not (repo and roots.get("clean")):
+    SEC.append("- old history on the backup remote: not checked (no historyRoots in ~/.claude/claude-improve.json)")
+else:
+    def git(*a, t=60):
+        return subprocess.run(["git", "-C", repo] + list(a), capture_output=True, text=True, timeout=t)
+    try:
+        lr = git("ls-remote", "origin")
+        if lr.returncode != 0:
+            raise RuntimeError("ls-remote failed")
+        refs = [ln.split("\t") for ln in lr.stdout.splitlines() if "\t" in ln]
+        hits = []
+        for sha, ref in refs:
+            if git("cat-file", "-e", sha + "^{commit}").returncode != 0:
+                git("fetch", "--quiet", "--no-tags", "origin", ref, t=120)
+            if git("cat-file", "-e", sha + "^{commit}").returncode != 0:
+                hits.append(f"{ref} (could not fetch)")
+                continue
+            if git("merge-base", "--is-ancestor", roots["clean"], sha).returncode == 0:
+                continue  # clean history (refs/pull/*/head included)
+            old = roots.get("old") and git("merge-base", "--is-ancestor", roots["old"], sha).returncode == 0
+            hits.append(f"{ref} ({'reaches the old root' if old else 'no clean root'})")
+        SEC.append("- OLD HISTORY on the backup remote: " + "; ".join(hits) if hits else
+                   f"- old history on the backup remote: OK ({len(refs)} refs hold the clean root)")
+    except Exception as e:
+        SEC.append(f"- old history on the backup remote: not checked ({type(e).__name__}: origin not reachable?)")
+P("## security (standing)")
+out.extend(SEC)
 
 # ---- transcripts (real sessions, last DAYS)
 P(f"## transcripts since {SINCE} UTC ({DAYS} days)")
@@ -353,6 +527,8 @@ S("## problems (standing; each needs a verdict only if the ledger does not hold 
 S("\n".join(f"- {p}" for p in problems) if problems else "- none")
 S("- enabled plugins with 0 uses (standing; a verdict is needed only if the ledger holds none): "
   + (", ".join(unused_plugins) if unused_plugins else "none"))
+S("## security (standing; a line in capitals is a finding)")
+short.extend(SEC)
 if prev is None:
     S("## changed since the last doctor pass")
     S("- no baseline yet: first pass, so the whole config part is new (full dump below)")

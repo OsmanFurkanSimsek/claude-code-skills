@@ -136,6 +136,76 @@ class DoctorData(unittest.TestCase):
         self.assertIn("installMethod", out)
         self.assertEqual(before, open(self.state, encoding="utf-8").read())
 
+    # ---- security block (ledger CI-94, 2026-11-25) ----
+    def git(self, cwd, *args):
+        # made-up address built from parts, so the public leak gate's email check does not trip on a test value
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=" + "t" + "@" + "example.com", *args], cwd=cwd, check=True,
+                       capture_output=True, text=True)
+
+    def repo_with_remote(self):
+        remote, repo = os.path.join(self.home, "remote.git"), os.path.join(self.home, "repo")
+        os.makedirs(os.path.join(repo, "project-memory"))
+        self.git(self.home, "init", "-q", "--bare", remote)
+        self.git(repo, "init", "-q", "-b", "main")
+        self.git(repo, "remote", "add", "origin", remote)
+        with open(os.path.join(repo, "a.txt"), "w") as f:
+            f.write("a\n")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "clean root")
+        self.git(repo, "push", "-q", "origin", "main")
+        clean = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+        return repo, clean
+
+    def security(self, out):
+        return out.split("## security")[1].split("## changed")[0]
+
+    def test_security_unpinned_mcp_servers(self):
+        write_json(self.cj, {"mcpServers": {
+            "loose": {"type": "stdio", "command": "npx", "args": ["-y", "some-mcp", "--flag"]},
+            "pinned": {"type": "stdio", "command": "npx", "args": ["-y", "@scope/x-mcp@1.2.3"]},
+            "latest": {"command": "npx", "args": ["-y", "@scope/y-mcp@latest"]},
+            "wrapped": {"command": "cmd", "args": ["/c", "npx", "-y", "other-mcp"]},
+            "uv-pinned": {"command": "uvx", "args": ["tool-mcp==1.0"]},
+            "uv-loose": {"command": "uvx", "args": ["--from", "tool-mcp", "tool"]},
+            "web": {"type": "http", "url": "https://example.com/mcp"}}})
+        sec = self.security(run(self.home))
+        self.assertIn("UNPINNED MCP servers", sec)
+        for name in ("loose (npx some-mcp)", "latest (npx @scope/y-mcp@latest)", "wrapped (npx other-mcp)", "uv-loose (uvx tool-mcp)"):
+            self.assertIn(name, sec)
+        for name in ("pinned", "uv-pinned", "web"):
+            self.assertNotIn(name + " (", sec)
+
+    def test_security_db_copy_counts_only(self):
+        repo, _ = self.repo_with_remote()
+        write_json(os.path.join(self.home, ".claude", "claude-improve.json"), {"ledger": os.path.join(repo, "project-memory", "l.md")})
+        os.makedirs(os.path.join(repo, "claude-mem"))
+        fake = "sk-ant-" + "A" * 24        # built at run time: no key-shaped text in this file
+        with open(os.path.join(repo, "claude-mem", "x.db"), "wb") as f:
+            f.write(b"SQLite format 3\0" + b"\1" * 100 + fake.encode() + b"\0" * 10)
+        out = run(self.home)
+        self.assertIn("SECRET SHAPES in backup DB copies (counts only): x.db: Anthropic key x1", self.security(out))
+        self.assertNotIn(fake, out + open(os.path.join(self.home, "out.full.md"), encoding="utf-8").read())
+        os.remove(os.path.join(repo, "claude-mem", "x.db"))
+        self.assertIn("secret shapes in backup DB copies: 0 in 0 file(s)", self.security(run(self.home)))
+
+    def test_security_guard_gaps_without_hooks(self):
+        self.assertIn("GUARD GAPS for credential paths: ~/.claude.json (read guard open, bash gate open)", self.security(run(self.home)))
+
+    def test_security_old_history(self):
+        repo, clean = self.repo_with_remote()
+        cfg = os.path.join(self.home, ".claude", "claude-improve.json")
+        write_json(cfg, {"ledger": os.path.join(repo, "project-memory", "l.md")})
+        self.assertIn("old history on the backup remote: not checked (no historyRoots", self.security(run(self.home)))
+        self.git(repo, "checkout", "-q", "--orphan", "old")
+        self.git(repo, "commit", "-q", "-m", "old root")
+        old = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+        write_json(cfg, {"ledger": os.path.join(repo, "project-memory", "l.md"), "historyRoots": {"clean": clean, "old": old}})
+        self.assertIn("old history on the backup remote: OK (1 refs", self.security(run(self.home)))
+        self.git(repo, "push", "-q", "origin", "old")
+        sec = self.security(run(self.home))
+        self.assertIn("OLD HISTORY on the backup remote: refs/heads/old (reaches the old root)", sec)
+        self.assertNotIn("refs/heads/main", sec)
+
     def test_no_secrets_in_output(self):
         write_json(self.settings, {"env": {"APIFY_TOKEN": "SECRET-VALUE-123"}, "permissions": {}})
         out = run(self.home)

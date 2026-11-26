@@ -153,7 +153,11 @@ anything"). Neither changes anything; their findings become candidates like any 
   extensions at 2 uses or fewer, and only counts the rest). A new extension with 0 uses is "too new to judge": no
   question; its standing line (enabled plugins with 0 uses) brings it back every run until the ledger holds a verdict
   or it has been used. `--no-save` makes a dry run. Skip its own confirm-and-apply questions: its proposals go through
-  Step 5.
+  Step 5. Its standing "security" block (2026-11-25, ledger CI-94) has four lines: unpinned npx / uvx MCP servers,
+  secret shapes in the backup repo's DB copies (counts only), the Read and Bash guards refusing each credential path,
+  and old history pushed back to the backup remote (roots under `"historyRoots"` in `~/.claude/claude-improve.json`;
+  its `git ls-remote` makes the script about 6 s instead of 3 s, measured 2026-11-25). A line in capitals is a finding and becomes a candidate; lowercase lines need no
+  line in the report.
 - **/insights** is Claude Code's own report over every session it has analysed (months). Each report rewrites its
   whole text, so two reports of one day share few lines and a line diff marks every point as new (10-09: 3 of 17
   titles alike, 6 hours apart). What can be new is only the analyses added since the report the previous review

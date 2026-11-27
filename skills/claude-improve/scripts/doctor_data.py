@@ -15,7 +15,15 @@ version, secret shapes in the backup repo's claude-mem/*.db copies (counts only)
 each credential path, and old history pushed back to the backup remote ("historyRoots" in claude-improve.json)."""
 import calendar, glob, hashlib, json, os, re, subprocess, sys, time, collections, statistics
 
-ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+# Without PyYAML every skill and agent header reads as a "YAML error" and the pass still exits 0 (seen 2026-11-27:
+# 29 false problems). Inside a script file a shell function or alias for `python` does not apply: stop, loudly.
+try:
+    import yaml  # noqa: F401
+except ImportError:
+    sys.exit("doctor_data.py: this Python has no PyYAML (" + sys.executable + "). Nothing was read or saved. "
+             "Run it with the Python that has your packages (often python3).")
+
+ARGS =[a for a in sys.argv[1:] if not a.startswith("--")]
 NO_SAVE = "--no-save" in sys.argv
 SEED = "--seed" in sys.argv
 HOME = os.path.expanduser("~")

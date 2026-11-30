@@ -13,7 +13,7 @@ the lock gate; a run with `--skip-discovery` does all of it in Phase 3.
 - **Requirement lock (Phases 1-3):** drive blocking questions about *what to build* to **zero**.
   Locking a spec is cheap to do thoroughly, and a wrong assumption baked into the requirements is
   the most expensive kind of mistake. Do not leave Phase 3 with a blocking question open.
-- **Execution (Phase 4 on):** iterate until roughly 70 to 80 percent confident, then act. A build
+- **Execution (Phase 4 on):** iterate until about 90 percent confident you understand what he wants (owner, 2026-11-29: `~/.claude/rules/ask-until-90-percent-sure.md`), then act. A build
   must not stall on questions that only execution can answer.
 
 ## Hard rules while locking

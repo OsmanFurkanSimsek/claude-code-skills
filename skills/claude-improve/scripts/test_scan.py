@@ -108,6 +108,38 @@ def test_stop_blocks_and_reconciles(projects):
     assert m["sessions.startup"] == 1 and m["sessions.count"] == 1
 
 
+def test_usage_limit_hits_main_and_helper(tmp_path):
+    # 2026-12-01: the scan said "no usage-limit hit" while 11-29 92f14be5 and e108c9d7 lost helpers to the 5-hour limit
+    d = tmp_path / "projects" / "-work-proj"
+    d.mkdir(parents=True)
+    (tmp_path / "addons").mkdir()
+    limit = "You've hit your 5-hour limit · resets 2pm (Europe/Copenhagen)"
+    rows = [
+        tool("2026-10-09T10:00:00Z", "1", "Agent", {"subagent_type": "helper-xhigh", "prompt": "x"}),
+        line(type="user", timestamp="2026-10-09T10:05:00Z", cwd="/work/proj",
+             message={"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True,
+                                   "content": "Agent terminated early due to an API error: " + limit}]}),
+        tool("2026-10-09T10:06:00Z", "2", "Read", {"file_path": "/work/proj/notes.md"}),
+        line(type="user", timestamp="2026-10-09T10:06:05Z", cwd="/work/proj",   # a file that only quotes it
+             message={"content": [{"type": "tool_result", "tool_use_id": "t2", "content": "log: " + limit}]}),
+        line(type="assistant", timestamp="2026-10-09T10:07:00Z", cwd="/work/proj",
+             message={"id": "3", "model": "<synthetic>", "content": [{"type": "text", "text": limit}]}),
+        line(type="assistant", timestamp="2026-10-09T10:08:00Z", cwd="/work/proj",   # Claude talking about it
+             message={"id": "4", "model": "m", "content": [{"type": "text", "text": "Earlier: " + limit}]}),
+        line(type="user", timestamp="2026-10-09T10:09:00Z", cwd="/work/proj",   # a background helper's notification
+             message={"content": "<task-notification><status>failed</status><summary>failed: Agent terminated "
+                                 "early due to an API error: " + limit + "</summary></task-notification>"}),
+        line(type="user", timestamp="2026-10-09T10:10:00Z", cwd="/work/proj",   # the same, as a text block
+             message={"content": [{"type": "text", "text": "<task-notification>failed: " + limit + "</task-notification>"}]}),
+        line(type="user", timestamp="2026-10-09T10:11:00Z", cwd="/work/proj",   # the owner quoting it is no hit
+             message={"content": "Why did it say " + limit + "?"}),
+    ]
+    (d / "s1.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    md, m = run_scan(tmp_path)
+    assert m["limits.usage_hits.count"] == 4
+    assert "main-session replies 1, helper runs cut off 3" in md
+
+
 def test_until_stops_the_window_and_counts_stay_raw(projects):
     md, m = run_scan(projects, "--until", "2026-10-09 11:00")
     assert m["window.start"] == "2026-10-09 09:00" and m["window.end"] == "2026-10-09 11:00"

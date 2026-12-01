@@ -70,6 +70,9 @@ TIME_ASK = re.compile(r"\b(how far are you|how long (will|does|is|do)|how much (
 VOICE = re.compile(r"\b(voice|tone|sounds? like me|my style|my wording)\b", re.I)
 # The tool a call named does not exist in that session (a disabled plugin or server, a wrong name).
 NO_SUCH_TOOL = "No such tool available"
+# Usage-limit hits (2026-12-01): the main session gets a synthetic reply "You've hit your 5-hour limit ..."; a helper cut
+# off by it returns "Agent terminated early due to an API error: You've hit your ..." (11-29 92f14be5, e108c9d7).
+LIMIT_HIT = re.compile(r"You.ve hit your [\w -]{0,20}limit")
 BANDS = [(100e3, "lt100k"), (200e3, "100_200k"), (300e3, "200_300k"), (500e3, "300_500k"), (float("inf"), "gt500k")]
 # First line of the PROJECT.md gate's non-blocking note (hooks/furkan-project-md-gate.js NOTE_HEAD).
 GATE_NOTE = "PROJECT.md lint - new since your last write"
@@ -517,6 +520,7 @@ def main():
     hook_att = C(); hook_msgs = C(); pre_blocks = C(); pre_ex = collections.defaultdict(list); gate_notes = C()
     skills_win = C(); cmds_win = C(); agents = C(); agent_model_arg = C()
     band_tok = C(); band_turns = C(); compacts = C(); api_err = C(); interrupts = 0
+    limit_main = 0; limit_helper = 0; limit_where = set()
     corrections = []; toolsearch = []; turn_ms = []; ss_sizes = []; cwd_seen = C()
     model_tok = C(); heredoc_used = 0; secrets_in_cmds = 0; secret_where = set(); upload_headers = 0; empty_sessions = 0
     twin_fork = 0; stop_blocks = 0; stop_followed = 0; stop_unfollowed = []
@@ -614,6 +618,10 @@ def main():
                             s["max_ctx"] = max(s["max_ctx"], ctx); s["turns"] += 1
                             model_tok[m.get("model", "?")] += ctx
                     for b in m.get("content") or []:
+                        if isinstance(b, dict) and b.get("type") == "text" and \
+                                LIMIT_HIT.match((b.get("text") or "").strip()):
+                            limit_main += 1
+                            limit_where.add(s["project"] + " " + sid[:8] + " " + ts.strftime("%m-%d %H:%M"))
                         if not isinstance(b, dict) or b.get("type") != "tool_use":
                             continue
                         nm = b.get("name", "?"); inp = b.get("input") or {}
@@ -654,6 +662,14 @@ def main():
                 elif t == "user":
                     m = o.get("message") or {}
                     c = m.get("content")
+                    if isinstance(c, str) or any(isinstance(b, dict) and b.get("type") == "text" and
+                                                 "<task-notification" in (b.get("text") or "") for b in c or []):
+                        # a background helper cut off by the limit reports through a task notification
+                        cn = c if isinstance(c, str) else " ".join(
+                            b.get("text") or "" for b in c if isinstance(b, dict) and b.get("type") == "text")
+                        if cn.lstrip().startswith("<task-notification") and LIMIT_HIT.search(cn):
+                            limit_helper += 1
+                            limit_where.add(s["project"] + " " + sid[:8] + " " + ts.strftime("%m-%d %H:%M"))
                     if isinstance(c, str):
                         if "[Request interrupted" in c:
                             interrupts += 1
@@ -680,6 +696,9 @@ def main():
                             continue
                         nm, inp = id2.get(b.get("tool_use_id"), ("?", {}))
                         txt = text_of(b.get("content"))
+                        if nm in ("Agent", "Task") and LIMIT_HIT.search(txt):
+                            limit_helper += 1
+                            limit_where.add(s["project"] + " " + sid[:8] + " " + ts.strftime("%m-%d %H:%M"))
                         out_chars[nm] += len(txt); out_n[nm] += 1; out_max[nm] = max(out_max[nm], len(txt))
                         if len(txt) > 25000:
                             out_big[nm] += 1
@@ -873,6 +892,7 @@ def main():
                    ("secrets.in_commands.per_week", secrets_in_cmds),
                    ("compactions.per_week", sum(compacts.values())), ("bash.calls.per_week", bash_calls),
                    ("bash.errors.per_week", tool_err["Bash"] + tool_err["PowerShell"]), ("interrupts.per_week", interrupts),
+                   ("limits.usage_hits.per_week", limit_main + limit_helper),
                    ("subagents.per_week", sub_n), ("toolsearch.per_week", sum(toolsearch)),
                    ("big_outputs_25k.per_week", len(big_out)), ("repeated_reads.per_week", len(reads_rep)),
                    ("owner.time_asks.per_week", time_asks), ("owner.corrections.per_week", len(corrections)),
@@ -1034,6 +1054,8 @@ def main():
     P("## 6. Owner friction")
     P(f"- Interrupts: {interrupts}. API/system errors: {dict(api_err) or 0}. Owner asks about the time left: "
       f"{time_asks}. Calls to a tool that does not exist: {no_such_tool}")
+    P(f"- Usage-limit hits (\"You've hit your ... limit\"): main-session replies {limit_main}, helper runs cut off "
+      f"{limit_helper}" + (" - " + "; ".join(sorted(limit_where)[:6]) if limit_where else ""))
     P(f"- Final replies that asked the owner to type \"continue\" while the context was under {CONT_PCT}% (ledger "
       f"CI-43): {len(cont_asks)}" + (" - " + "; ".join(
           f"[{proj} {sid[:8]} {ts:%m-%d %H:%M}] {tok // 1000}K \"{one_line(phrase, 90)}\""

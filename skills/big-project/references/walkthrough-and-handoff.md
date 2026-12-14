@@ -27,20 +27,20 @@ Use for any work the owner must do himself. **The walkthrough IS `live-document`
 ### Part B - <sub-goal>
 1. ...
 
-## Context handoff (per the standing rule; only past about 30% context or when the work is done)
+## Context handoff (per the standing rule; only past about 300K tokens or when the work is done)
 1. You can clear the context NOW (`/clear`). Everything is saved in PROJECT.md: what was done and the next action.
 2. Then just type: `continue`
 ```
 
 PROJECT.md's `**Next action (on continue):**` names this file, so the next agent opens it by itself.
 
-**Chunking:** only for steps the owner does himself: more than ~10 -> deliver 5-10 at a time, one chunk per turn; wait for him to confirm the chunk is done or report what failed. The agent's own work is not chunked; it goes on in the same turn until an owner decision, the one "check it", finished work or about 30% context. Update `PROJECT.md` (chunk statuses in Plan / workstreams, active chunk in Current state) before the next chunk, per `live-document`.
+**Chunking:** only for steps the owner does himself: more than ~10 -> deliver 5-10 at a time, one chunk per turn; wait for him to confirm the chunk is done or report what failed. The agent's own work is not chunked; it goes on in the same turn until an owner decision, the one "check it", finished work or about 300K tokens. Update `PROJECT.md` (chunk statuses in Plan / workstreams, active chunk in Current state) before the next chunk, per `live-document`.
 
 ---
 
-## 2. Two-step context-handoff block (ends a completing reply past about 30% context or when the work is done)
+## 2. Two-step context-handoff block (ends a completing reply past about 300K tokens or when the work is done)
 
-A chat reply that finishes work ends with this only past about 30% context or when the work is done; below that, keep working (`preferences.md` section 2). Under the same condition it also closes the walkthrough file, but the file alone is not enough - the block must be the end of the chat reply itself. There is no kickoff message to copy (owner, 2026-09-27): the next action lives in PROJECT.md, and a bare `continue` starts it.
+A chat reply that finishes work ends with this only past about 300K tokens or when the work is done; below that, keep working (`preferences.md` section 2). Under the same condition it also closes the walkthrough file, but the file alone is not enough - the block must be the end of the chat reply itself. There is no kickoff message to copy (owner, 2026-09-27): the next action lives in PROJECT.md, and a bare `continue` starts it.
 
 ```markdown
 1. You can clear the context NOW (`/clear`). Everything is saved in PROJECT.md: what was done and the next action.

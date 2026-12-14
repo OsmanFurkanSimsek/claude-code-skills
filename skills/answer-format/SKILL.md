@@ -106,7 +106,7 @@ This skill governs **the shape of a reply**. It deliberately owns nothing else, 
 
 **With `big-project`.** That skill carries this format as one rule among many; this skill is the full version of that one rule. They compose - `big-project` owns the working style and the project plumbing, `answer-format` owns how each reply is laid out.
 
-One interaction needs care. `big-project` requires a completing reply (past about 30% context, or when the work is done) to end with a two-step context-handoff block ("you can clear the context now" / "then just type `continue`"), while this skill says nothing comes after the actions. That is not a real conflict once you see what the handoff block is: **two actions for the reader**. So it does not go *after* the actions section - it goes *inside* it, as the last numbered steps:
+One interaction needs care. `big-project` requires a completing reply (past about 300K tokens, or when the work is done) to end with a two-step context-handoff block ("you can clear the context now" / "then just type `continue`"), while this skill says nothing comes after the actions. That is not a real conflict once you see what the handoff block is: **two actions for the reader**. So it does not go *after* the actions section - it goes *inside* it, as the last numbered steps:
 
 > ## What you should do
 >

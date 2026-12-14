@@ -16,9 +16,9 @@ Order every reply: (1) **Summary** in plain words, what happened; (2) **Why**, t
 
 The step list is **live across the conversation**, not a per-message artifact: if the owner asks a question about step 3 of five, answer it and then re-show the whole list with 1-2 struck through, 3 marked current, and the rest pending. Keep the original numbers stable while the list is valid, so "step 3" keeps meaning what he meant; renumber cleanly from 1 only when the plan genuinely changes, and say so. The `answer-format` skill owns this rule in full - invoke it when installed rather than re-deriving the detail here.
 
-## 2. End a completing reply with the two-step context-handoff block (past about 30% context or when the work is done)
+## 2. End a completing reply with the two-step context-handoff block (past about 300K tokens or when the work is done)
 
-A chat reply that completes work, past about 30% context or when the work is done, ends with:
+A chat reply that completes work, past about 300K tokens or when the work is done, ends with:
 
 > 1. You can clear the context NOW (`/clear`). Everything is saved in PROJECT.md: what was done and the next action.
 > 2. Then just type: `continue`
@@ -31,23 +31,23 @@ A chat reply that completes work, past about 30% context or when the work is don
 - The block goes INSIDE the `What you should do` list as its final two steps (answer-format: nothing follows the numbered list). Template: `walkthrough-and-handoff.md`.
 - **Only when the agent has a next action queued.** When the work is finished and nothing is left for an agent, say plainly "Nothing left - you can close this terminal" and leave out `continue` (tasks only the owner can do are no reason to type it). Owner, 2026-09-28: "Why do you say I should write 'continue' if there is no task left?" Agent work that can wait for the owner's next run of the same recurring task (a weekly run) is not a queued next action either: write it as the first step of that run and say he can close the terminal; with almost nothing left for him, no Next Actions page, just say it in the reply. Owner, 2026-10-09: "you don't need to prepare these next actions because there's almost no action left. You can just tell me. You can close the terminal. Why should I need to continue?"
 - **Only when it is true.** Never while a background agent or command is still running, or while a result sits only in the scratchpad: say "Not yet" and what is still running. Full rule: `~/.claude/rules/clear-context-only-when-saved.md` (owner, 2026-09-30: "why did you give me wrong information ... Why did you say 'clear the context'?").
-- **Only past about 30% context or when the work is done.** The block marks a safe point; it never pushes the owner to stop while there is room and work left. Below about 30% with work left, keep working (owner, 2026-10-06; earlier: "I don't need to clear the context. You just started, so you can continue doing iterations."). Home: `~/.claude/rules/clear-context-only-when-saved.md`.
+- **Only past about 300K tokens or when the work is done.** The block marks a safe point; it never pushes the owner to stop while there is room and work left. Below about 300K tokens with work left, keep working (owner, 2026-10-06; earlier: "I don't need to clear the context. You just started, so you can continue doing iterations."). Home: `~/.claude/rules/clear-context-only-when-saved.md`.
 - On a bare `continue` (or "go on", "carry on") as the first message of a fresh session: read PROJECT.md in full, open the files its next action names, and carry out the agent steps without asking what to do; stop at the end of that chunk or at the first owner decision.
 - For a heavy explicit wrap-up ("summarize before I clear"), use the `session-handoff` skill's full summary instead (hidden from the skill list: read `~/.claude/skills/session-handoff/SKILL.md`).
 
-## 2a. Wrap-up past 30% context
+## 2a. Wrap-up past 300K tokens
 
-When the context-budget hook (`~/.claude/hooks/furkan-context-budget.js`) says the session passed 30% of its context window, the aim changes from "keep going" to "stop as soon as stopping loses nothing". It is not a hard stop and there is no stop line: the agent decides the point.
+When the context-budget hook (`~/.claude/hooks/furkan-context-budget.js`) says the session passed 300K tokens (never above 75% of the auto-compact window; the status line's percent counts against that window, 400K since 2026-12-14, so 300K shows as 75%), the aim changes from "keep going" to "stop as soon as stopping loses nothing". It is not a hard stop and there is no stop line: the agent decides the point.
 
-**Why:** owner, 2026-10-03, after one turn went from 30% to 51% through four more finished steps until he had to ask for the handoff himself: "I just need it to stop as quickly as possible, but not skip details" and "I'm afraid to hard-stop an agent because there can be many cases where it needs to continue, maybe up to 50% or 51%." This replaced the 2026-09-27 reading "never stop because of a context percentage"; what stays from it: never cut a step short.
+**Why:** owner, 2026-10-03, after one turn went from 30% to 51% through four more finished steps until he had to ask for the handoff himself: "I just need it to stop as quickly as possible, but not skip details" and "I'm afraid to hard-stop an agent because there can be many cases where it needs to continue, maybe up to 50% or 51%." This replaced the 2026-09-27 reading "never stop because of a context percentage"; what stays from it: never cut a step short. The line was "30% of the context window" (300K of 1M) until the owner set auto-compact to 400K on 2026-12-14; the percent then counted against 400K and fired at 120K, so the line is now 300K tokens (his pick, 2026-12-14).
 
 **How to apply:**
 - Finish the step you are on in full: tests, commit, notes. Never skip or thin out a detail to save context.
 - Do not start the next planned step. Only exception: the current work cannot be left in a safe state without it (for example a half-made change that breaks the tests).
 - Then hand off: write everything a fresh agent needs into PROJECT.md (Current state, the self-sufficient `**Next action (on continue):**`, every finding, decision or half-done check not saved yet), check that nothing still runs (section 2, "Only when it is true"; waiting for a helper to finish is fine), and end the turn with the two-step block.
-- About 50% is a guide, not a wall: going past it to save an important detail is right; going past it to start new work is wrong.
-- When the owner types a new request past 30%: do what he asks, start nothing extra of your own, hand off when it is done.
-- A long turn still running at 45% gets one reminder from the hook. It is the same rule, not a stop.
+- Auto-compact comes at 400K (the owner's setting, 2026-12-14): finish the wrap-up before it. Going on to save an important detail is right; going on to start new work is wrong.
+- When the owner types a new request past 300K tokens: do what he asks, start nothing extra of your own, hand off when it is done.
+- A long turn still running at 360K tokens gets one reminder from the hook. It is the same rule, not a stop.
 
 ## 3. No unilateral owner decisions
 

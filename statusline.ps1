@@ -45,15 +45,33 @@ $safeId = ($sessionId -replace '[^A-Za-z0-9_-]', '_')
 $stateFile = Join-Path $stateDir ($safeId + '.txt')
 $prevCost = 0.0
 $prevTokens = 0
+$prevCompact = 0
 if (Test-Path $stateFile) {
     foreach ($line in (Get-Content $stateFile)) {
-        if ($line -match '^cost=(.+)$')   { $prevCost   = [double]$matches[1] }
-        if ($line -match '^tokens=(.+)$') { $prevTokens = [int]$matches[1] }
+        if ($line -match '^cost=(.+)$')    { $prevCost    = [double]$matches[1] }
+        if ($line -match '^tokens=(.+)$')  { $prevTokens  = [int]$matches[1] }
+        if ($line -match '^compact=(.+)$') { $prevCompact = [int]$matches[1] }
     }
 }
-# pct= and window= let an optional hook read the context usage (for example to switch into a
-# handoff mode once a session passes 30% of its window).
-@(('cost=' + $totalCost), ('tokens=' + $tokens), ('pct=' + $pct), ('window=' + $window)) | Set-Content -Path $stateFile -Encoding ASCII
+
+# Auto-compact window: with autoCompactWindow set (for example 400K), used_percentage counts against it while
+# context_window_size still gives the model's window, and no field carries the compact size itself. So derive it:
+# tokens * 100 / pct, snapped to the nearest 50K (pct is a whole number), only at pct >= 10 where the rounding error
+# is small; below that keep this session's last value, then the last value any session derived (_compact.txt),
+# else the model window.
+$compactFile = Join-Path $stateDir '_compact.txt'
+$compact = 0
+if ($null -ne $pct -and [double]$pct -ge 10 -and $tokens -gt 0) {
+    $compact = [int]([math]::Round($tokens * 100.0 / [double]$pct / 50000.0) * 50000)
+    if ($compact -gt 0 -and $compact -le $window) { Set-Content -Path $compactFile -Value $compact -Encoding ASCII }
+}
+if ($compact -le 0) { $compact = $prevCompact }
+if ($compact -le 0 -and (Test-Path $compactFile)) { $compact = [int]((Get-Content $compactFile -TotalCount 1)) }
+if ($compact -le 0 -or $compact -gt $window) { $compact = $window }
+
+# tokens=, pct=, window= and compact= let an optional hook read the context usage (for example to switch into a
+# handoff mode once a session passes a token line).
+@(('cost=' + $totalCost), ('tokens=' + $tokens), ('pct=' + $pct), ('window=' + $window), ('compact=' + $compact)) | Set-Content -Path $stateFile -Encoding ASCII
 
 # Minimal output before the first turn produces usage stats.
 if ($null -eq $pct) {
@@ -70,7 +88,7 @@ function Format-Tokens($n) {
 }
 
 $usedStr  = Format-Tokens $tokens
-$totalStr = Format-Tokens $window
+$totalStr = Format-Tokens $compact   # the size the percent counts against (auto-compact window)
 
 # 20-cell context bar.
 $filled = [int][math]::Floor($pctInt / 5)

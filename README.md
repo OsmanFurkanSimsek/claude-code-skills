@@ -1,6 +1,6 @@
 # Claude Code skills
 
-Fourteen skills I built for [Claude Code](https://claude.com/claude-code) and use every day.
+Fifteen skills I built for [Claude Code](https://claude.com/claude-code) and use every day.
 Most are workflow skills: they change *how* the agent works on a problem, not what domain it
 works in. Five (`presentation-design`, `notion-router`, `feature-triage`, `tracking-docs`,
 `life-analysis`) are domain skills instead, built around a specific kind of deliverable or tool -
@@ -16,6 +16,7 @@ Install what you like, ignore the rest. Each skill is a self-contained folder.
 | Skill | Trigger | What it does |
 |---|---|---|
 | **e2e** | `/e2e` | Runs a full end-to-end, production-quality build as a phased pipeline: discovery, requirement lock, research, plan, execute, review, human feedback, testing. Phase 3 carries Musk's five-step algorithm (question every requirement, delete, simplify, accelerate, automate) and a System2 requirement lock (zero open questions, pre-mortem, read-back gate) in its own references. Works for software *and* for non-code deliverables (analysis, report, BI dashboard, deck). Resumable - it stores its own state in the project's `CLAUDE.md`. |
+| **grill-me** | `/grill-me` | The light front door for small problems: before solving an issue, a fix or a half-formed idea, it asks you questions, each with its recommended answer, until it is about 95% sure what you want and what a good solution looks like. Then it reads its understanding back in 3-6 lines, and once you confirm, it solves. One question at a time, with independent questions batched together; a checkpoint file in `brainstorms/` only once a grilling gets long. Built on Matt Pocock's `grill-me` / `grilling` and Nate Herk's version. |
 | **live-document** | `/live-document` | Sets up project memory that survives across sessions: a thin auto-loading `CLAUDE.md`, a living `PROJECT.md` read once per session (the map, state, decisions and key lessons) and a `project-memory/` folder holding every detail on demand, all maintained by *reconciling*, not appending, with hooks that keep the three layers consistent. This is the fix for "I keep losing context between sessions". |
 | **project-partner** | `/project-partner` | The combined front door: scoping (the five-step algorithm and the System2 interview) plus cross-session memory (`live-document`) in one skill, for when you are starting something substantial and do not want to pick. Also the version built for the Claude desktop app. |
 | **session-handoff** | `/session-handoff` | Produces a fixed-structure end-of-session summary (decisions, shipped changes, key files, running background jobs, verification steps, deferrals, open questions) so a fresh agent can pick up from the summary alone. Chat-only, writes no files. |
@@ -26,6 +27,10 @@ Install what you like, ignore the rest. Each skill is a self-contained folder.
 ### How they fit together
 
 ```
+   grill-me         small problem: ask until 95% sure, read back, solve
+      ┆
+      ┆  big work goes to e2e instead
+      ▼
      e2e            lock the requirements, cut the scope, build it phase by phase
       │
       ▼

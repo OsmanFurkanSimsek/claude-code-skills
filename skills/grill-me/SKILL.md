@@ -63,9 +63,8 @@ then ask only about what changed.
 - Each question stands on its own: what you found in step 0 that raises it (when you found
   something), one line on why the answer matters, then the question.
 - Your recommended answer is the first option, with `(Recommended)` in its label.
-- 2-3 real options, each with one line on what it means or costs. Without preview boxes the
-  pop-up already offers a typed answer, so add nothing. With preview boxes it does not, so the
-  last option is `Your own idea`.
+- 2-3 real options, each with one line on what it means or costs. No preview boxes (Claude Code
+  2.1.346 and later refuse them); the pop-up then offers a typed answer, so add no `Your own idea`.
 - Order: the questions other answers depend on come first; inside that, the one that removes the
   most doubt comes first. Finish one topic and its follow-up questions before you open the next.
 - **Pacing:** one question per pop-up by default. 2-3 questions share one pop-up only when none

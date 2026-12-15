@@ -244,15 +244,17 @@ pop-up (a second pop-up for the rest). Chips, in this order:
 A change that lets more run without asking (a default permission mode, an allow rule) is always its own question,
 never part of a clean-up item.
 
-- `A. Do it (Recommended)` - preview: WHAT IT TAKES (1-3 bullets), RISKS (with high / medium / low)
-- `B. Later` - preview: what waiting costs until the next run, in the scan's numbers
-- `C. Never - mute it` - preview: "Muted for good; never raised again."
-- `D. Your own idea` - preview: "Pick this, press n, and type what you want instead."
+- `A. Do it (Recommended)` - description: what it takes, then its risk (high / medium / low)
+- `B. Later` - description: what waiting costs until the next run, in the scan's numbers
+- `C. Never - mute it` - description: "Muted for good; never raised again."
+
+No `preview` field: Claude Code 2.1.346 and later refuse a pop-up that has one (ledger CI-100, 2026-12-15), and
+without previews the tool's own typing row is the owner's open slot ("own idea").
 
 If the owner's setup defines its own decision format (a rules file or CLAUDE.md), follow that
 instead, but keep `C. Never - mute it` on every item: A-B are the two best options (one may be `Later`), C mutes,
-D is his own idea (owner, 2026-10-09: muting stays one click, the ledger depends on it). Without a pop-up tool,
-ask the same choices in one short numbered list.
+a 4th chip may hold another real option (owner, 2026-10-09: muting stays one click, the ledger depends on it). Without
+a pop-up tool, ask the same choices in one short numbered list.
 
 ## Step 6 - Record, then act
 

@@ -53,10 +53,17 @@ def parse(text):
     for blk in re.split(r"^### ", body("open items"), flags=re.M)[1:]:
         lines = blk.splitlines()
         it = {"head": lines[0].strip()}
+        labeled = set()  # "- Since Done (Fix 2): ..." names the current fix and wins over an unlabeled or later line
         for l in lines[1:]:
-            m = re.match(r"^- ([A-Za-z ]+?):\s*(.*)$", l)
+            m = re.match(r"^- ([A-Za-z ]+?)(?: (\([^)]*\)))?:\s*(.*)$", l)
             if m:
-                it[m.group(1).strip().lower()] = m.group(2).strip()
+                key = m.group(1).strip().lower()
+                if m.group(2):
+                    if key not in labeled:
+                        it[key] = m.group(3).strip()
+                        labeled.add(key)
+                elif key not in labeled:
+                    it[key] = m.group(3).strip()
         st = it.get("status", "")
         it["state"] = st.split("|")[0].strip()
         m = re.search(r"Done:\s*(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?", st)

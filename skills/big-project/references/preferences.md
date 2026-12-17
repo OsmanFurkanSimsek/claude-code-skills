@@ -48,6 +48,7 @@ When the context-budget hook (`~/.claude/hooks/furkan-context-budget.js`) says t
 - Auto-compact comes at 400K (the owner's setting, 2026-12-14): finish the wrap-up before it. Going on to save an important detail is right; going on to start new work is wrong.
 - When the owner types a new request past 300K tokens: do what he asks, start nothing extra of your own, hand off when it is done.
 - A long turn still running at 360K tokens gets one reminder from the hook. It is the same rule, not a stop.
+- Early band, from 260K tokens (never above 65% of the auto-compact window) up to the line: promise no finish time and start no job that needs more than about 30K tokens; offer it for the next session (after the clear) and promise any time from there. Small steps go on as usual. The hook adds one line per prompt in this band (CI-103, 2026-12-17: session d1599cc8 said "finished by 16:55" at 284K, then wrapped up at 320K with nothing built).
 
 ## 3. No unilateral owner decisions
 

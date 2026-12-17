@@ -73,6 +73,12 @@ NO_SUCH_TOOL = "No such tool available"
 # Usage-limit hits (2026-12-01): the main session gets a synthetic reply "You've hit your 5-hour limit ..."; a helper cut
 # off by it returns "Agent terminated early due to an API error: You've hit your ..." (11-29 92f14be5, e108c9d7).
 LIMIT_HIT = re.compile(r"You.ve hit your [\w -]{0,20}limit")
+# Sessions that ran on an API key through an LLM gateway instead of the subscription. Two marks, either is enough: a
+# SessionStart hook line of the form "<wrapper> session (<name> gateway)", and the id a Vertex-backed gateway gives every
+# reply (this one also finds sessions from before the hook line, and a session whose start is outside the window).
+GATEWAY_START_LINE = re.compile(r"^[\w-]+ session \([\w .-]*gateway\)", re.I | re.M)
+GATEWAY_MSG_ID = "msg_vrtx_"
+API_ERR_CODE = re.compile(r"API Error:?\s*(\d{3})")
 BANDS = [(100e3, "lt100k"), (200e3, "100_200k"), (300e3, "200_300k"), (500e3, "300_500k"), (float("inf"), "gt500k")]
 # First line of the PROJECT.md gate's non-blocking note (hooks/furkan-project-md-gate.js NOTE_HEAD).
 GATE_NOTE = "PROJECT.md lint - new since your last write"
@@ -602,6 +608,8 @@ def main():
                                 stop_pm.append(ts)   # ledger CI-3: is each block followed by a reconcile?
                         if ev == "SessionStart" and at.get("content"):
                             ss_sizes.append(len(text_of(at.get("content"))))
+                            if GATEWAY_START_LINE.search(text_of(at.get("content"))):
+                                s["gw"] = True
                         # Non-blocking lint notes after a write (since 2026-09-28 the PROJECT.md gate no
                         # longer blocks), so ledger CI-3 counts them next to the blocks.
                         if typ == "hook_additional_context" and text_of(at.get("content")).startswith(GATE_NOTE):
@@ -609,8 +617,13 @@ def main():
                 elif t == "assistant":
                     m = o.get("message") or {}
                     mid = m.get("id")
+                    if o.get("isApiErrorMessage"):      # kept per session, so the gateway line can name its own
+                        code = API_ERR_CODE.search(text_of(m.get("content")))
+                        s.setdefault("api_errs", C())[code.group(1) if code else str(o.get("apiError") or o.get("error") or "?")] += 1
                     if mid and mid not in seen_msg:     # one entry per content block; count usage once
                         seen_msg.add(mid)
+                        if str(mid).startswith(GATEWAY_MSG_ID):
+                            s["gw"] = True; s["gw_turns"] = s.get("gw_turns", 0) + 1
                         u = m.get("usage") or {}
                         ctx = sum(u.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                         if ctx:
@@ -866,6 +879,10 @@ def main():
     over200 = [x for x in S if x["max_ctx"] > 200e3]
     bash_calls = tool_calls["Bash"] + tool_calls["PowerShell"]
     starts = C(x.get("source", "?") for x in S)
+    gw = [x for x in S if x.get("gw")]          # sessions through an LLM gateway
+    gw_err = C()
+    for x in gw:
+        gw_err.update(x.get("api_errs") or {})
     counts = C()                       # raw count behind every .per_week key, for the ledger's Since Done: tallies
 
     def rate(key, n):
@@ -877,6 +894,7 @@ def main():
         "window.days": round(days, 1), "window.since": since.strftime("%Y-%m-%d"),
         "window.start": since.strftime("%Y-%m-%d %H:%M"), "window.end": end.strftime("%Y-%m-%d %H:%M"),
         "sessions": len(S), "sessions.startup": starts["startup"],
+        "sessions.gateway": len(gw), "sessions.gateway.api_errors": sum(gw_err.values()),
         "spend.usd": round(spend, 2), "spend.usd.per_week": per_week(spend),
         "spend.over300k_sessions.pct": round(100 * sum(x["cost"] or 0 for x in over300) / spend, 1) if spend else 0,
         "ctx.tokens.m": round(tot_tok / 1e6, 1),
@@ -964,6 +982,16 @@ def main():
     P(f"- Spend: ${spend:,.2f} (sum of per-session cost; a session that started before the window counts whole)"
       + (f"; {no_cost} session(s) have no cost record in the transcript yet (shown as $0), so this is a lower "
          "bound" if no_cost else ""))
+    if gw:
+        gw_proj = C(x["project"] for x in gw)
+        P(f"- Gateway sessions (API key through an LLM gateway): {len(gw)} of {len(S)} ("
+          + ", ".join(f"{k} {v}" for k, v in gw_proj.most_common(6)) + f"); replies through the gateway: "
+          f"{sum(x.get('gw_turns', 0) for x in gw)}; spend ${sum(x['cost'] or 0 for x in gw):,.2f} at list price, inside "
+          "the total above (the gateway's own bill can differ); API errors in them: "
+          + (", ".join(f"{k} x{v}" for k, v in sorted(gw_err.items())) or "0")
+          + " (401 / 403 = key or model refused, 429 = budget or rate limit)")
+    else:
+        P(f"- Gateway sessions (API key through an LLM gateway): 0 of {len(S)}")
     P(f"- Context tokens processed: {tot_tok/1e6:,.1f} M; share processed on turns above 200K: "
       f"{metrics['ctx.share_above_200k.pct']}%, above 300K: {metrics['ctx.share_above_300k.pct']}%")
     P("- By band (share of tokens, turns): " + ", ".join(

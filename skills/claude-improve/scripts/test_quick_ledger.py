@@ -106,6 +106,16 @@ def test_scan_key_count_is_summed(tmp_path):
     assert "  Fix: UTF-8 variables in the settings env block" in out and out.count("  Fix:") == 1
 
 
+def test_labeled_since_done_is_read_and_wins_over_the_old_fix(tmp_path):
+    # 2026-12-17: "- Since Done (Fix 2): ..." was skipped, so the item showed "No tally yet"
+    led = MINI.replace("- Since Done: 10 sessions (3 startup), 1 unicode error, through 2026-10-09 09:00 UTC",
+                       "- Since Done (Fix 2): 10 sessions (3 startup), 1 unicode error, through 2026-10-09 09:00 UTC\n"
+                       "- Since Done (Fix 1, closed by Fix 2): 50 sessions (9 startup), 7 unicode error, through 2026-10-01 08:00 UTC")
+    out = run(tmp_path, led, SCAN)
+    assert "New: 14 sessions (5 startup), 3 unicode error, through 2026-10-09 12:00 UTC" in out
+    assert "Since Done: 10 sessions (3 startup)" in out and "Since Done: 50 sessions" not in out
+
+
 def test_count_without_scan_key_is_marked_for_reading(tmp_path):
     out = run(tmp_path, MINI, SCAN)
     assert "New: 14 sessions (5 startup), 0 asks, through 2026-10-09 12:00 UTC (count: no scan key" in out

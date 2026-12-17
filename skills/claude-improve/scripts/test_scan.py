@@ -108,6 +108,42 @@ def test_stop_blocks_and_reconciles(projects):
     assert m["sessions.startup"] == 1 and m["sessions.count"] == 1
 
 
+def test_gateway_sessions_are_shown_apart(projects):
+    # s1 is a plain session. s2 carries the start line of the hook; s3 only the gateway's reply ids
+    # (its start is before the window) plus two API errors; a transcript that only TALKS about msg_vrtx_ is not one.
+    d = projects / "projects" / "-work-proj"
+    gw_start = line(type="attachment", timestamp="2026-10-09T10:00:00Z", cwd="/work/gwproj",
+                    attachment={"type": "hook_additional_context", "hookName": "SessionStart:startup",
+                                "content": "my-wrapper session (ACME gateway): an API key, not the subscription."})
+
+    def reply(ts, mid, text="ok", **extra):
+        return line(type="assistant", timestamp=ts, cwd="/work/gwproj",
+                    message={"id": mid, "model": "claude-opus-5-5", "usage": {"input_tokens": 1000},
+                             "content": [{"type": "text", "text": text}]}, **extra)
+
+    (d / "s2.jsonl").write_text("\n".join([gw_start, reply("2026-10-09T10:00:05Z", "msg_01plain")]) + "\n", encoding="utf-8")
+    (d / "s3.jsonl").write_text("\n".join([
+        line(type="attachment", timestamp="2026-10-08T10:00:00Z", cwd="/work/gwproj",
+             attachment={"type": "hook_additional_context", "hookName": "SessionStart:startup", "content": "hi"}),
+        reply("2026-10-09T11:00:00Z", "msg_vrtx_01a"), reply("2026-10-09T11:00:00Z", "msg_vrtx_01a"),
+        reply("2026-10-09T11:01:00Z", "msg_vrtx_01b"),
+        reply("2026-10-09T11:02:00Z", "e1", "API Error: 429 cost_quota_exceeded", isApiErrorMessage=True, error="rate_limit"),
+        reply("2026-10-09T11:03:00Z", "e2", "API Error: 429 cost_quota_exceeded", isApiErrorMessage=True, error="rate_limit"),
+        reply("2026-10-09T11:04:00Z", "e3", "API Error: 403 forbidden", isApiErrorMessage=True),
+    ]) + "\n", encoding="utf-8")
+    (d / "s4.jsonl").write_text(reply("2026-10-09T12:00:00Z", "msg_01talk", 'the probe printed "id":"msg_vrtx_011C"') + "\n",
+                                encoding="utf-8")
+    md, m = run_scan(projects)
+    assert m["sessions"] == 4 and m["sessions.gateway"] == 2 and m["sessions.gateway.api_errors"] == 3
+    assert "- Gateway sessions (API key through an LLM gateway): 2 of 4 (gwproj 2); replies through the gateway: 2;" in md
+    assert "API errors in them: 403 x1, 429 x2" in md
+
+
+def test_no_gateway_session_says_zero(projects):
+    md, m = run_scan(projects)
+    assert m["sessions.gateway"] == 0 and "- Gateway sessions (API key through an LLM gateway): 0 of 1" in md
+
+
 def test_usage_limit_hits_main_and_helper(tmp_path):
     # 2026-12-01: the scan said "no usage-limit hit" while 11-29 92f14be5 and e108c9d7 lost helpers to the 5-hour limit
     d = tmp_path / "projects" / "-work-proj"

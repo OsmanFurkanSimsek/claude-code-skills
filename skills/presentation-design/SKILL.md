@@ -72,6 +72,10 @@ them isn't finished:
   becomes one middle figure ("about 30 million"); the range stays in the source note. No hedging
   slides ("to be fair"): make the clear claim the evidence supports. Cut slides that only add more
   examples or repeat a point. One color per thing: if water is blue, it stays blue.
+- **A role or handover deck shows the work as one chain.** One overview slide, then one slide per
+  link of the chain: its tasks (about 4), one real example with its name and number, and the tools.
+  A deep-dive slide sits right after the link it belongs to. No number appears on two slides, and
+  every number on a slide traces to a source line (a deck check script can enforce this).
 - **No trailing periods, no full sentences.** Nothing on a slide - title, phrase, line, card, even
   a backup-slide body - ends in a period or reads as a complete sentence (a footnote in muted
   gray citing a source is the one exception). Two-part emphasis lines break across a line, not a

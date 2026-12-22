@@ -15,7 +15,7 @@ The review's *shape* depends on the `track=` field in CLAUDE.md's marker:
 2. Pick the reviewer subagent:
    - **Build** → `general-purpose` with the Build prompt below (superpowers 6.x removed its `code-reviewer` agent; an older install that still offers `superpowers:code-reviewer` may use it instead).
    - **Deliverable** → `general-purpose` (there's no purpose-built critical-reasoning agent; the prompt below supplies the lens).
-3. No flags, no model selection, no CLI to install. The reviewer is Claude.
+3. No flags, no CLI to install. The reviewer is Claude; set its `model` and `effort` on the call to the depth this review needs.
 
 ## Invocation
 

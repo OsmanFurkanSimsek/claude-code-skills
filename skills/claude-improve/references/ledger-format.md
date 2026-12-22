@@ -16,6 +16,7 @@ get checked against their baseline.
 > lines and Runs rows older than 7 days; grep it for a candidate's keywords before raising one as new.
 
 Last run: YYYY-MM-DD HH:MM UTC
+Main model: <model id>
 
 ## Runs
 
@@ -29,6 +30,11 @@ Last run: YYYY-MM-DD HH:MM UTC
 | Checked | Source | Point | Verdict and where it is handled |
 |---|---|---|---|
 ```
+
+`Main model:` is the model id the hooks and rule files were last judged for (SKILL.md Step 1c), as `scan.json` names it
+(`model.dominant`: the model most main sessions in the window ran on). The review sets it, never the owner: on the
+first run without the line, to the window's `model.dominant`; after a model change, to the new model once the Step 1c
+questions are answered (a "too early" run leaves it as it is). It is what the next run compares with to see a change.
 
 "Checked, no action" holds every /insights point or suggestion and every /doctor extension verdict that needed no
 item, so the next run skips it (rule "Never redo audited work"). Re-open a line only when evidence after `Last run:`

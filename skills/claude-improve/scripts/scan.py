@@ -6,11 +6,14 @@ entries whose timestamp falls inside the window, and writes:
   --out   a markdown report the agent reads (numbers + a few examples per signal)
   --json  stable metric keys, normalised to "per 7 days", for comparing runs, plus each one's raw <key>.count
           (every installed skill gets skill.calls.<name>.count, 0 when unused, so a zero is never missing)
+          Step 1c keys: model.dominant, model.sessions.<model>.count, hook.catches.<event>.<hook>.count (every hook
+          in --settings, 0 too), rule.cited.<rule file>.sessions (every file in --rules-dir, 0 too)
 
 Usage:
   python scan.py --days 7 --out scan.md --json scan.json
   python scan.py --since 2026-09-20 --out scan.md --json scan.json
   python scan.py --since "2026-10-09 10:30" --until "2026-10-09 12:00" --json since-done.json   (a Done inside the window)
+  python scan.py --days 30 --still-needed --out still-needed.md --json still-needed.json   (SKILL.md Step 1c, section 6b)
 Standard library only. Read-only: it never writes anywhere except --out / --json.
 Test runs (eval relays, temp-folder child runs) stay out of every metric and are counted in the header;
 --include-test-runs keeps them in.
@@ -186,6 +189,164 @@ def hook_script(cmd):
     """Basename of the script a hook command runs (e.g. my-gate.js), else the first word."""
     m = re.findall(r"[\\/]([\w.-]+\.(?:js|sh|py|ps1|cjs|mjs))", cmd or "")
     return m[-1] if m else one_line(cmd, 30)
+
+
+# ---- Step 1c "still needed?": catches per hook registered in settings.json (shapes read in real transcripts 2026-12-22) ----
+# A catch is a block or a send-back: a tool result "<Event>:<Tool> hook error: [<command>]: <why>" (exit code 2), a
+# "hook_blocking_error" row (a Stop send-back), or a deny / ask / block in a hook's JSON output. Newer rows name the hook
+# "command hook N": the N-th hook registered for that event in settings.json, every matcher in order (plugin hooks come
+# after). A context line, a sound or an input rewrite is no catch. A hook that runs async, or sits on an event that
+# cannot block, is "context only" and not judged; so is one whose script only added context in the window.
+NO_BLOCK_EVENTS = ("SessionStart", "SessionEnd", "Notification")
+HOOK_ERROR = re.compile(r"(\w+):(\w+) hook error: \[(.*?)\]: (.*)", re.S)
+HOOK_PLACEHOLDER = re.compile(r"command hook (\d+)")
+# a deny or block stops the action; an "ask" with no rewrite puts it to the owner. An "ask" or "allow" that carries
+# updatedInput is a rewrite (a gate asks for its rewritten command in the default permission mode).
+HOOK_DENY = re.compile(r'"permissionDecision"\s*:\s*"deny"|"decision"\s*:\s*"block"')
+HOOK_ASK = re.compile(r'"permissionDecision"\s*:\s*"ask"')
+HOOK_REASON = re.compile(r'"(?:permissionDecisionReason|reason)"\s*:\s*"((?:[^"\\]|\\.)*)"')
+Hook = collections.namedtuple("Hook", "event matcher name script command is_async")
+
+
+def hook_file(cmd):
+    """The script file a hook command runs (the rule of doctor_data.py), '' for an inline command."""
+    m = re.findall(r"[\w.-]+\.(?:js|py|sh|ps1|mjs|cjs)", cmd or "")
+    return m[-1] if m else ""
+
+
+def registered_hooks(path):
+    """Every hook in settings.json in its order, as [Hook]. An inline command is named '<program>-inline-<N>'; a script
+    registered twice on one event gets '#<N>' (N = its place among the event's hooks)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            events = (json.load(fh) or {}).get("hooks") or {}
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for ev, entries in events.items():
+        flat = [(str(e.get("matcher") or ""), h) for e in entries or [] if isinstance(e, dict)
+                for h in e.get("hooks") or [] if isinstance(h, dict)]
+        files = []
+        for n, (_, h) in enumerate(flat, 1):
+            cmd = str(h.get("command") or h.get("prompt") or h.get("type") or "?")
+            w = (cmd.strip().split() or ["?"])[0].strip("\"'")
+            files.append(hook_file(cmd) or re.sub(r"\.exe$", "", re.split(r"[\\/]", w)[-1], flags=re.I)
+                         + "-inline-" + str(n))
+        for n, ((matcher, h), f) in enumerate(zip(flat, files), 1):
+            out.append(Hook(ev, matcher, f if files.count(f) == 1 else f + "#" + str(n), f,
+                            str(h.get("command") or ""), bool(h.get("async"))))
+    return out
+
+
+class HookTally:
+    """Catches per registered hook, the sessions they touched, input rewrites, other output and every record of the
+    hook, from transcript rows inside the window. Read-only."""
+
+    def __init__(self, hooks, examples=3):
+        self.hooks, self.n_ex = hooks, examples
+        self.by_ev = collections.defaultdict(list)
+        for h in hooks:
+            self.by_ev[h.event].append(h)
+        self.catches, self.rewrites, self.output, self.records = C(), C(), C(), C()
+        self.sessions = collections.defaultdict(set); self.examples = collections.defaultdict(list)
+        self.unmatched = 0; self._seen = set()
+
+    def find(self, ev, cmd, msg=""):
+        """The registered hook a row names, else None (a plugin's hook, or one no longer in settings.json)."""
+        lst = self.by_ev.get(ev) or []
+        c = str(cmd or "").strip()
+        m = HOOK_PLACEHOLDER.fullmatch(c)
+        if m:
+            n = int(m.group(1))
+            return lst[n - 1] if 0 < n <= len(lst) else None
+        hit = [h for h in lst if c and c == h.command.strip()]
+        hit = hit or [h for h in lst if hook_file(c) and h.script == hook_file(c)]
+        t = None if hit or hook_file(c) else re.match(r"\s*\[([\w.-]+)\]", msg or "")
+        hit = hit or [h for h in lst if t and os.path.splitext(h.script)[0] == t.group(1)]   # "[my-gate] ..." rows
+        return hit[0] if hit else None
+
+    def catch(self, ev, cmd, msg, sid, ts, use_id=None):
+        h = self.find(ev, cmd, msg)
+        if h is None:
+            self.unmatched += 1
+            return
+        k = (h.event, h.name)
+        if use_id:                      # one action caught twice (a JSON deny and its tool result) counts once
+            if (k, use_id) in self._seen:
+                return
+            self._seen.add((k, use_id))
+        self.catches[k] += 1; self.sessions[k].add(sid)
+        if len(self.examples[k]) < self.n_ex:
+            self.examples[k].append(f"[{sid[:8]} {ts:%m-%d %H:%M}] " + one_line(msg, 140))
+
+    def attachment(self, at, sid, ts):
+        """One hook_* row: a blocking error is a catch; a success with output is a deny / ask / block (catch), an input
+        rewrite or other output (context). A row with no command (hook_additional_context) names no hook."""
+        typ = str(at.get("type") or "")
+        ev = str(at.get("hookEvent") or str(at.get("hookName") or "").split(":")[0])
+        if typ == "hook_blocking_error":
+            be = at.get("blockingError")
+            msg = str(be.get("blockingError") if isinstance(be, dict) else (be or ""))
+            self.catch(ev, (be.get("command") if isinstance(be, dict) else None) or at.get("command"), msg, sid, ts,
+                       at.get("toolUseID"))
+            return
+        h = self.find(ev, at.get("command")) if at.get("command") else None
+        if h is None:
+            return
+        k = (h.event, h.name)
+        self.records[k] += 1
+        out = str(at.get("stdout") or "").strip() if typ == "hook_success" else ""
+        if not out:
+            return
+        deny = HOOK_DENY.search(out)
+        if not deny and '"updatedInput"' in out:
+            self.rewrites[k] += 1
+        elif deny or HOOK_ASK.search(out):
+            why = HOOK_REASON.search(out)
+            self.catch(ev, at.get("command"), why.group(1) if why else out, sid, ts, at.get("toolUseID"))
+        else:
+            self.output[k] += 1
+
+    def tool_error(self, txt, use_id, sid, ts):
+        """A tool result with is_error: '<Event>:<Tool> hook error: [<command>]: <why>' is a block."""
+        m = HOOK_ERROR.match(txt or "")
+        if m:
+            self.catch(m.group(1), m.group(3), m.group(4), sid, ts, use_id)
+
+    def report(self, P, keys, settings):
+        """Lines of the scan.md section and the scan.json keys hook.catches.<event>.<hook>.<count|sessions|rewrites|
+        judged|records>; every registered hook is written, a zero too."""
+        caught = {h.script for h in self.hooks if self.catches[(h.event, h.name)]}
+        said = {h.script for h in self.hooks if self.output[(h.event, h.name)]}
+        judged, ctx = [], []
+        for h in self.hooks:
+            k = (h.event, h.name)
+            why = ("runs async, cannot block" if h.is_async else h.event + " cannot block" if h.event in NO_BLOCK_EVENTS
+                   else "its script only added context in this window" if h.script in said and h.script not in caught
+                   else None)
+            seen = self.catches[k] + self.records[k]
+            b = "hook.catches." + h.event + "." + h.name
+            keys.update({b + ".count": self.catches[k], b + ".sessions": len(self.sessions[k]),
+                         b + ".rewrites": self.rewrites[k], b + ".judged": 0 if why else 1, b + ".records": seen})
+            label = f"{h.event} [{h.matcher or '*'}] {h.name}"
+            if why:
+                ctx.append(f"{label} ({why}" + (f"; output {self.output[k]})" if self.output[k] else ")"))
+            else:
+                judged.append((-self.catches[k], label, k, seen))
+        keys["hook.catches.unmatched.count"] = self.unmatched
+        P(f"- Hooks in {settings}: {len(self.hooks)} ({len(judged)} judged, {len(ctx)} context only). A catch = the "
+          "hook blocked the action or sent it back (a tool blocked, denied or put to the owner; a Stop send-back); an "
+          "input rewrite is shown apart, not as a catch.")
+        P("- Judged (event [matcher] hook: catches, sessions touched, input rewrites):" + ("" if judged else " none"))
+        for neg, label, k, seen in sorted(judged):
+            P(f"  - {label}: {-neg} catches in {len(self.sessions[k])} sessions, {self.rewrites[k]} rewrites"
+              + ("" if seen or self.rewrites[k] or self.output[k] else
+                 " - no record of this hook in the window (its event leaves none in transcripts, or it never ran): "
+                 "this zero proves nothing"))
+            for e in self.examples[k]:
+                P(f"    - {e}")
+        P("- Context only, not judged: " + ("; ".join(ctx) or "none"))
+        P(f"- Catches naming no hook in settings.json (a plugin's hook, or one removed since): {self.unmatched}")
 
 
 def private_sections(folder, ctx):
@@ -473,6 +634,12 @@ def main():
                     help="folder whose *.private.py add-ons add their own sections (default: this script's folder)")
     ap.add_argument("--include-test-runs", action="store_true",
                     help="count eval and temp-folder test runs too (default: left out, named in the header)")
+    ap.add_argument("--settings", default=os.path.join(CLAUDE, "settings.json"),
+                    help="settings.json whose hooks get a catch count (section 6b, Step 1c)")
+    ap.add_argument("--rules-dir", default=os.path.join(CLAUDE, "rules"),
+                    help="folder of always-loaded rule files whose citing sessions are counted (section 6b)")
+    ap.add_argument("--still-needed", action="store_true",
+                    help="write section 6b in full (Step 1c); without it one line, and --json holds its keys either way")
     a = ap.parse_args()
 
     now = dt.datetime.now(dt.timezone.utc)
@@ -533,6 +700,25 @@ def main():
     time_asks = 0; voice_corr = 0; no_such_tool = 0
     cont_asks = []                     # ledger CI-43: (project, sid, ts, tokens, phrase)
     handover = load_handover(a.private_dir)
+    hooks_t = HookTally(registered_hooks(a.settings), a.examples)          # section 6b: catches per hook
+    rule_files = sorted(os.path.basename(p) for p in glob.glob(os.path.join(a.rules_dir, "*.md")))
+    # a rule file named in an assistant row (Claude's text, thinking or a tool input); never in user or hook rows, so
+    # the injected instructions and the owner's own words do not count
+    # (read in the raw JSON line, where a line break before the name is the two characters \n)
+    rule_re = re.compile(r"(?:(?<![\w.-])|(?<=\\[ntr]))(" + "|".join(
+        re.escape(n[:-3]) for n in sorted(rule_files, key=len, reverse=True)) + r")\.md(?![\w-])") if rule_files else None
+    rule_sess = collections.defaultdict(set); rule_words = collections.defaultdict(set)
+    names_rule = lambda ln: ".md" in ln and any(n in ln for n in rule_files)   # a fast pre-check (3.5 s -> 0.6 s / 30 days)
+
+    def cite_rules(line, msg, sid):
+        """A rule file named in an assistant row counts for the session; named in Claude's text or thinking, it also
+        counts as "in its own words" (a tool input alone is often a path list in a helper's brief)."""
+        for rm in rule_re.finditer(line):
+            rule_sess[rm.group(1)].add(sid)
+        for b in (msg or {}).get("content") or []:
+            if isinstance(b, dict) and b.get("type") in ("text", "thinking"):
+                for rm in rule_re.finditer(b.get("text") or b.get("thinking") or ""):
+                    rule_words[rm.group(1)].add(sid)
 
     for f in main_files:
         try:
@@ -592,6 +778,7 @@ def main():
                     if typ.startswith("hook"):
                         ev = str(at.get("hookName", "?")).split(":")[0]
                         hook_att[(typ, ev)] += 1
+                        hooks_t.attachment(at, sid, ts)
                         # How the session started (startup, resume, clear, compact, fork): a /clear or
                         # /compact session keeps the process, MCP servers and settings env it came from.
                         if ev == "SessionStart" and "source" not in s:
@@ -620,8 +807,13 @@ def main():
                     if o.get("isApiErrorMessage"):      # kept per session, so the gateway line can name its own
                         code = API_ERR_CODE.search(text_of(m.get("content")))
                         s.setdefault("api_errs", C())[code.group(1) if code else str(o.get("apiError") or o.get("error") or "?")] += 1
+                    if rule_re and names_rule(line):    # section 6b: a rule file Claude names
+                        cite_rules(line, m, sid)
                     if mid and mid not in seen_msg:     # one entry per content block; count usage once
                         seen_msg.add(mid)
+                        mdl = m.get("model")            # the main model per session (synthetic replies left out)
+                        if mdl and not str(mdl).startswith("<"):
+                            s.setdefault("mdl", C())[str(mdl)] += 1
                         if str(mid).startswith(GATEWAY_MSG_ID):
                             s["gw"] = True; s["gw_turns"] = s.get("gw_turns", 0) + 1
                         u = m.get("usage") or {}
@@ -724,6 +916,7 @@ def main():
                             continue
                         tool_err[nm] += 1
                         no_such_tool += NO_SUCH_TOOL in txt
+                        hooks_t.tool_error(txt, b.get("tool_use_id"), sid, ts)
                         if nm.startswith("mcp__"):
                             mcp_err[nm.split("__")[1]] += 1
                         pm = re.match(r"PreToolUse:(\w+) hook error: \[(.*?)\]: (.*)", txt, re.S)
@@ -780,6 +973,7 @@ def main():
         except OSError:
             continue
         mdl = eff = t0 = t1 = None; out_tok = {}
+        psid = os.path.basename(os.path.dirname(os.path.dirname(f)))   # <project>/<session>/subagents/<run>.jsonl
         with open(f, encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 if '"type":"assistant"' not in line:
@@ -791,6 +985,8 @@ def main():
                 ts = parse_ts(o.get("timestamp") or "")
                 if not ts or ts < since or ts >= end:
                     continue
+                if rule_re and psid in sessions and names_rule(line):   # a helper naming a rule counts for its session
+                    cite_rules(line, o.get("message"), psid)
                 msg = o.get("message") or {}
                 mdl = mdl or msg.get("model"); eff = eff or o.get("effort")
                 t0 = t0 or ts; t1 = ts
@@ -884,6 +1080,16 @@ def main():
     for x in gw:
         gw_err.update(x.get("api_errs") or {})
     counts = C()                       # raw count behind every .per_week key, for the ledger's Since Done: tallies
+    # Step 1c: each session's main model (most replies in the window), and the model most sessions ran on
+    mdl_sessions = C(max(sorted(x["mdl"]), key=x["mdl"].get) for x in S if x.get("mdl"))
+    dominant = max(sorted(mdl_sessions), key=mdl_sessions.get) if mdl_sessions else ""
+    still = {"model.dominant": dominant, "model.dominant.sessions": mdl_sessions[dominant] if dominant else 0}
+    still.update({"model.sessions." + k + ".count": v for k, v in mdl_sessions.items()})
+    rule_cited = {n: sorted((x for x in rule_sess.get(n[:-3], ()) if x in sessions),
+                            key=lambda x: sessions[x]["first"], reverse=True) for n in rule_files}
+    still.update({"rule.cited." + n[:-3] + ".sessions": len(v) for n, v in rule_cited.items()})
+    rule_said = {n: len([x for x in rule_words.get(n[:-3], ()) if x in sessions]) for n in rule_files}
+    still.update({"rule.cited." + n[:-3] + ".sessions_in_words": v for n, v in rule_said.items()})
 
     def rate(key, n):
         """Set a .per_week metric (summed when the key repeats) and keep its raw count as <key>.count."""
@@ -1005,6 +1211,9 @@ def main():
         f"{x['project']} {x['first']:%m-%d} ${x['cost'] or 0:,.0f} max {x['max_ctx']//1000}K"
         for x in sorted(S, key=lambda x: -(x["cost"] or 0))[:6]))
     P("- Main-session tokens by model: " + ", ".join(f"{k} {v/1e6:,.0f}M" for k, v in model_tok.most_common(5)))
+    P("- Main model per session (the model of most of its replies in the window; synthetic replies left out): "
+      + (", ".join(f"{k} {v}" for k, v in sorted(mdl_sessions.items(), key=lambda kv: (-kv[1], kv[0]))) or "none")
+      + (f"; dominant: {dominant} ({mdl_sessions[dominant]} of {len(S)} sessions)" if dominant else ""))
     P("")
     P("## 2. Tool failures")
     P(f"- Tool calls: {sum(tool_calls.values())}; errors by tool: " + ", ".join(f"{k} {v}" for k, v in tool_err.most_common(10)))
@@ -1099,6 +1308,21 @@ def main():
         for j in facets:
             if j.get("friction_detail"):
                 P(f"  - {one_line(j['friction_detail'], 220)}")
+    P("")
+    P("## 6b. Still needed? (hook catches and rule citations, for Step 1c after a model change)")
+    hooks_t.report(P if a.still_needed else (lambda _line: None), still, a.settings)   # the keys are written either way
+    if not a.still_needed:                         # about 6 KB that only Step 1c reads: kept out of the regular report
+        P("- Written in full only with `--still-needed` (SKILL.md Step 1c); the `--json` file holds its keys "
+          "(hook.catches.*, rule.cited.*) either way.")
+    else:
+        P(f"- Rule files in {a.rules_dir}: {len(rule_files)}. Sessions (of {len(S)}) in which Claude's own text, thinking "
+          "or a tool input names the file, helpers counting for their session. This is a proxy for \"the rule was "
+          "used\", not proof: the injected instructions and the owner's own messages do not count, and a rule can work "
+          "without being named. \"In own words\" = named in Claude's text or thinking, not only in a tool input such "
+          "as a helper's brief:" + ("" if rule_files else " none"))
+        for n, sids in sorted(rule_cited.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+            P(f"  - {n}: {len(sids)}" + (f", in own words {rule_said[n]} (latest: " + ", ".join(x[:8] for x in sids[:3])
+                                         + ")" if sids else ""))
     L.extend(addon_lines)
     P("")
     P("## 7. Metrics (per 7 days unless named otherwise)")
@@ -1123,7 +1347,7 @@ def main():
             for n in installed:
                 if "skill.calls." + n + ".count" not in counts:
                     unused["skill.calls." + n + ".count"] = unused["skill.calls." + n + ".per_week"] = 0
-            json.dump({**metrics, **counts, **unused}, fh, indent=1, sort_keys=True)
+            json.dump({**metrics, **counts, **unused, **still}, fh, indent=1, sort_keys=True)
     print(f"scan: {len(S)} sessions, {days:.1f} days, report {len(report)//1024} KB"
           + (f" -> {a.out}" if a.out else ""), file=sys.stderr)
 

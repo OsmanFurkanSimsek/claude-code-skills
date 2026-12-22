@@ -1,4 +1,5 @@
-"""Tests for scan.py's export count, Stop-block count, --until and raw counts.
+"""Tests for scan.py's export count, Stop-block count, --until, raw counts and the "still needed?" counts
+(main model per session, catches per registered hook, sessions naming each rule file).
 Run: python -m pytest --import-mode=importlib -p no:cacheprovider test_scan.py"""
 import importlib.util, json, os, subprocess, sys
 
@@ -94,8 +95,10 @@ def projects(tmp_path):
 
 def run_scan(tmp, *extra):
     out, js = tmp / "scan.md", tmp / "scan.json"
+    # settings and rules from the test folder (none unless a test writes them), never the real ones
     subprocess.run([sys.executable, os.path.join(HERE, "scan.py"), "--since", "2026-10-09 09:00",
                     "--projects-dir", str(tmp / "projects"), "--private-dir", str(tmp / "addons"),
+                    "--settings", str(tmp / "settings.json"), "--rules-dir", str(tmp / "rules"),
                     "--out", str(out), "--json", str(js), *extra], check=True, capture_output=True)
     return out.read_text(encoding="utf-8"), json.loads(js.read_text(encoding="utf-8"))
 
@@ -398,3 +401,185 @@ def test_a_continue_ask_after_a_quoted_line_is_counted():
     assert scan.continue_hit(scan.turn_parts(slim), slim, "ci43-no-such-session") == (
         150000, "Then type `continue` and I write the mail.")
     assert scan.NOT_STEP_TEXT.sub("", "> quoted\nx\n```\n> in code\ny\n```\nz") == "\nx\n\nz"
+
+
+# ---- Step 1c "still needed?": main model per session, catches per registered hook, sessions naming a rule file ----
+def reply_m(ts, mid, model, text="ok"):
+    return line(type="assistant", timestamp=ts, cwd="/work/proj",
+                message={"id": mid, "model": model, "usage": {"input_tokens": 1000},
+                         "content": [{"type": "text", "text": text}]})
+
+
+def new_projects(tmp_path, files, folder="-work-proj"):
+    d = tmp_path / "projects" / folder
+    d.mkdir(parents=True)
+    (tmp_path / "addons").mkdir(exist_ok=True)
+    for name, rows in files.items():
+        (d / (name + ".jsonl")).write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return d
+
+
+def test_main_model_per_session_and_the_dominant_model(tmp_path):
+    new_projects(tmp_path, {
+        "sa": [reply_m("2026-10-09T10:00:00Z", "a1", "claude-x"), reply_m("2026-10-09T10:01:00Z", "a2", "claude-x"),
+               reply_m("2026-10-09T10:02:00Z", "a3", "<synthetic>"), reply_m("2026-10-09T10:03:00Z", "a4", "<synthetic>"),
+               reply_m("2026-10-09T10:04:00Z", "a5", "<synthetic>")],           # synthetic replies never count
+        "sb": [reply_m("2026-10-09T10:00:00Z", "b1", "claude-x"), reply_m("2026-10-09T10:01:00Z", "b2", "claude-y"),
+               reply_m("2026-10-09T10:02:00Z", "b3", "claude-y"), reply_m("2026-10-09T10:03:00Z", "b4", "")],
+        "sc": [reply_m("2026-10-09T08:00:00Z", "c0", "claude-y"), reply_m("2026-10-09T08:01:00Z", "c00", "claude-y"),
+               reply_m("2026-10-09T10:00:00Z", "c1", "claude-x"),                  # the two above are before the window
+               reply_m("2026-10-09T10:00:00Z", "c1", "claude-x")],                 # one reply, written per block
+    })
+    md, m = run_scan(tmp_path)
+    assert m["model.dominant"] == "claude-x" and m["model.dominant.sessions"] == 2
+    assert m["model.sessions.claude-x.count"] == 2 and m["model.sessions.claude-y.count"] == 1
+    assert not [k for k in m if k.startswith("model.sessions.<") or k == "model.sessions..count"]
+    assert ("- Main model per session (the model of most of its replies in the window; synthetic replies left out): "
+            "claude-x 2, claude-y 1; dominant: claude-x (2 of 3 sessions)") in md
+
+
+HOOK_SETTINGS = {"hooks": {
+    "PreToolUse": [
+        {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": 'powershell -NoProfile -Command "beep"',
+                                                  "async": True}]},
+        {"matcher": "Bash", "hooks": [{"type": "command", "command": '"node" "/h/bash-gate.js"'}]},
+        {"matcher": "Write|Edit", "hooks": [{"type": "command", "command": '"node" "/h/edit-gate.js"'}]},
+        {"matcher": "Read", "hooks": [{"type": "command", "command": '"node" "/h/never-fires.js"'}]}],
+    "PostToolUse": [{"matcher": "", "hooks": [{"type": "command", "command": '"node" "/h/clock.js"'}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": '"node" "/h/stop-sound.js"', "async": True},
+                        {"type": "command", "command": '"node" "/h/stop-gate.js"'},
+                        {"type": "command", "command": '"python3" "/h/review-gate.py"'}]}],
+    "SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": '"node" "/h/ctx.js"'}]}],
+    "PreCompact": [{"hooks": [{"type": "command", "command": '"node" "/h/precompact.js"'}]}]}}
+
+
+def att(ts, **a):
+    return line(type="attachment", timestamp=ts, cwd="/work/proj", attachment=a)
+
+
+def result(ts, use_id, text, is_error=True):
+    return line(type="user", timestamp=ts, cwd="/work/proj", message={"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": use_id, "is_error": is_error, "content": text}]})
+
+
+def send_back(ts, cmd, msg, use_id):
+    return att(ts, type="hook_blocking_error", hookName="Stop", hookEvent="Stop", toolUseID=use_id,
+               blockingError={"blockingError": msg, "command": cmd})
+
+
+def test_catches_per_registered_hook(tmp_path):
+    # The shapes of real transcripts (2026-12-22): a PreToolUse block is a tool result "<Event>:<Tool> hook error:
+    # [<command>]: <why>"; newer rows name the hook "command hook N" (the N-th hook of the event in settings.json);
+    # a Stop send-back is a hook_blocking_error row; a deny can also come as the hook's JSON output.
+    rows = [
+        reply_m("2026-10-09T10:00:00Z", "h0", "claude-x"),
+        tool("2026-10-09T10:01:00Z", "1", "Bash", {"command": "x"}),
+        result("2026-10-09T10:01:01Z", "t1", 'PreToolUse:Bash hook error: ["node" "/h/bash-gate.js"]: BASH GATE BLOCKED'),
+        tool("2026-10-09T10:02:00Z", "2", "Bash", {"command": "y"}),
+        result("2026-10-09T10:02:01Z", "t2", "PreToolUse:Bash hook error: [command hook 2]: BASH GATE BLOCKED (twin)"),
+        att("2026-10-09T10:03:00Z", type="hook_success", hookName="PreToolUse:Bash", hookEvent="PreToolUse",
+            toolUseID="t3", command="command hook 2",            # an "ask" that carries a rewrite is a rewrite
+            stdout='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask",'
+                   '"updatedInput":{"command":"/usr/bin/find ."}}}'),
+        att("2026-10-09T10:03:30Z", type="hook_success", hookName="PreToolUse:Edit", hookEvent="PreToolUse",
+            toolUseID="t7", command="command hook 3",            # an "ask" alone puts the action to the owner: a catch
+            stdout='{"hookSpecificOutput":{"permissionDecision":"ask","permissionDecisionReason":"[edit-gate] sure?"}}'),
+        tool("2026-10-09T10:04:00Z", "4", "Edit", {"file_path": "a.py"}),
+        att("2026-10-09T10:04:00Z", type="hook_success", hookName="PreToolUse:Edit", hookEvent="PreToolUse",
+            toolUseID="t4", command='"node" "/h/edit-gate.js"',
+            stdout='{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"BLOCKED: long dash"}}'),
+        result("2026-10-09T10:04:01Z", "t4", "PreToolUse:Edit hook error: [command hook 3]: BLOCKED: long dash"),  # same
+        tool("2026-10-09T10:05:00Z", "5", "Write", {"file_path": "b.py"}),
+        result("2026-10-09T10:05:01Z", "t5", "PreToolUse:Write hook error: [command hook 3]: BLOCKED: read PROJECT.md"),
+        result("2026-10-09T10:05:30Z", "t6", "PreToolUse:Bash hook error: [command hook 2]: a log line", is_error=False),
+        att("2026-10-09T10:06:00Z", type="hook_success", hookName="PostToolUse:Bash", hookEvent="PostToolUse",
+            toolUseID="t5", command='"node" "/h/clock.js"',
+            stdout='{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"It is 10:06"}}'),
+        att("2026-10-09T10:06:00Z", type="hook_additional_context", hookName="PostToolUse:Bash", hookEvent="PostToolUse",
+            toolUseID="t5", content=["It is 10:06"]),                               # names no hook: not counted
+        att("2026-10-09T10:07:00Z", type="hook_success", hookName="SessionStart:startup", hookEvent="SessionStart",
+            command='"node" "/h/ctx.js"', stdout="PROJECT.md is 3 KB"),
+        send_back("2026-10-09T10:10:00Z", "command hook 3", "[review-gate] The last section makes him wait", "u1"),
+        send_back("2026-10-09T10:11:00Z", '"node" "/h/stop-gate.js"', "PROJECT.md was NOT updated after edits", "u2"),
+        att("2026-10-09T10:12:00Z", type="hook_blocking_error", hookName="Stop", hookEvent="Stop", toolUseID="u5",
+            blockingError="[review-gate] an older row that names no command"),     # found by its [tag]
+        user("2026-10-09T10:12:01Z", "Stop hook feedback:\n[review-gate] The last section makes him wait"),  # a copy
+        send_back("2026-10-09T10:13:00Z", "${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd stop", "a plugin's own", "u3"),
+        send_back("2026-10-09T10:14:00Z", "command hook 9", "no ninth Stop hook", "u4"),
+    ]
+    new_projects(tmp_path, {"hooks-s1": rows,
+                            "hooks-s2": [reply_m("2026-10-09T11:00:00Z", "h9", "claude-x"),
+                                         send_back("2026-10-09T11:01:00Z", "command hook 3", "[review-gate] again", "u6")]})
+    new_projects(tmp_path, {"test-run": [reply_m("2026-10-09T11:00:00Z", "z1", "claude-x"),       # a test run: out
+                                         send_back("2026-10-09T11:01:00Z", "command hook 3", "[review-gate] t", "z2")]},
+                 folder="C--Users-me-AppData-Local-Temp-run1")
+    (tmp_path / "settings.json").write_text(json.dumps(HOOK_SETTINGS), encoding="utf-8")
+    md0, m0 = run_scan(tmp_path)                       # without the flag: the keys, and one line in scan.md
+    assert "- Written in full only with `--still-needed`" in md0 and "review-gate.py" not in md0
+    md, m = run_scan(tmp_path, "--still-needed")
+    assert {x: v for x, v in m0.items() if x.startswith("hook.")} == {x: v for x, v in m.items() if x.startswith("hook.")}
+    k = lambda ev, name, part: m["hook.catches." + ev + "." + name + "." + part]
+    assert (k("PreToolUse", "bash-gate.js", "count"), k("PreToolUse", "bash-gate.js", "rewrites")) == (2, 1)
+    assert k("PreToolUse", "edit-gate.js", "count") == 3                # the deny and its result once, the ask, a block
+    assert (k("Stop", "review-gate.py", "count"), k("Stop", "review-gate.py", "sessions")) == (3, 2)
+    assert k("Stop", "stop-gate.js", "count") == 1
+    for ev, name in (("PreToolUse", "never-fires.js"), ("PreCompact", "precompact.js")):    # a zero is never missing
+        assert (k(ev, name, "count"), k(ev, name, "judged"), k(ev, name, "records")) == (0, 1, 0)
+    for ev, name in (("PreToolUse", "powershell-inline-1"), ("Stop", "stop-sound.js"), ("PostToolUse", "clock.js"),
+                     ("SessionStart", "ctx.js")):
+        assert (k(ev, name, "count"), k(ev, name, "judged")) == (0, 0)
+    assert m["hook.catches.unmatched.count"] == 2
+    assert "(6 judged, 4 context only)" in md
+    assert "  - Stop [*] review-gate.py: 3 catches in 2 sessions, 0 rewrites\n" \
+           "    - [hooks-s1 10-09 10:10] [review-gate] The last section makes him wait" in md
+    assert "  - PreToolUse [Bash] bash-gate.js: 2 catches in 1 sessions, 1 rewrites\n" in md
+    assert "  - PreCompact [*] precompact.js: 0 catches in 0 sessions, 0 rewrites - no record of this hook in the " \
+           "window (its event leaves none in transcripts, or it never ran): this zero proves nothing" in md
+    assert "PostToolUse [*] clock.js (its script only added context in this window; output 1)" in md
+    assert "Stop [*] stop-sound.js (runs async, cannot block);" in md
+    assert "SessionStart [startup] ctx.js (SessionStart cannot block; output 1)" in md
+    assert "Catches naming no hook in settings.json (a plugin's hook, or one removed since): 2" in md
+
+
+def test_no_settings_file_means_no_hooks_and_no_crash(projects):
+    md, m = run_scan(projects, "--still-needed")   # the fixture's Stop blocks name no command and no [tag]
+    assert "- Hooks in " in md and ": 0 (0 judged, 0 context only)." in md
+    assert m["hook.catches.unmatched.count"] == 2 and not [x for x in m if x.startswith("rule.cited.")]
+
+
+def test_sessions_naming_a_rule_file(tmp_path):
+    d = new_projects(tmp_path, {
+        "rules-s1": [reply_m("2026-10-09T10:00:00Z", "r1", "claude-x", "Per decision-protocol.md I ask first."),
+                     tool("2026-10-09T10:01:00Z", "r2", "Read",
+                          {"file_path": "C:\\Users\\me\\.claude\\rules\\never-mask.md"})],      # a tool input counts
+        "rules-s2": [user("2026-10-09T10:00:00Z", "see decision-protocol.md and never-mask.md"),  # the owner: no count
+                     line(type="user", timestamp="2026-10-09T10:00:01Z", cwd="/work/proj", isMeta=True,
+                          message={"role": "user", "content": "<system-reminder>Contents of ~/.claude/rules/"
+                                                              "never-mask.md</system-reminder>"}),  # injected: no count
+                     att("2026-10-09T10:00:02Z", type="hook_additional_context", hookName="SessionStart",
+                         content=["read never-mask.md"]),                                         # a hook: no count
+                     line(type="assistant", timestamp="2026-10-09T10:01:00Z", cwd="/work/proj",
+                          message={"id": "r3", "model": "claude-x", "usage": {"input_tokens": 9}, "content": [
+                              {"type": "thinking", "thinking": "Rule:\ndecision-protocol.md says pop-ups."},
+                              {"type": "text", "text": "ok"}]})],                                 # thinking counts
+        "rules-s3": [reply_m("2026-10-09T10:00:00Z", "r4", "claude-x",
+                             "my-decision-protocol.md and decision-protocol.mdx are other files")],
+    })
+    sub = d / "rules-s3" / "subagents"                 # a helper of rules-s3 names a rule: counts for rules-s3
+    sub.mkdir(parents=True)
+    (sub / "agent-a.jsonl").write_text(json.dumps(
+        {"type": "assistant", "timestamp": "2026-10-09T10:02:00Z",
+         "message": {"id": "h1", "model": "claude-x", "content": [{"type": "text", "text": "never-mask.md says keep"}]}},
+        separators=(",", ":")) + "\n", encoding="utf-8")
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    for n in ("decision-protocol.md", "never-mask.md", "unused-rule.md"):
+        (rules / n).write_text("x", encoding="utf-8")
+    md, m = run_scan(tmp_path, "--still-needed")
+    assert m["rule.cited.decision-protocol.sessions"] == 2        # rules-s1 text, rules-s2 thinking
+    assert m["rule.cited.decision-protocol.sessions_in_words"] == 2
+    assert m["rule.cited.never-mask.sessions"] == 2               # rules-s1 Read input, rules-s3 helper
+    assert m["rule.cited.never-mask.sessions_in_words"] == 1      # the Read input alone is not Claude's own words
+    assert m["rule.cited.unused-rule.sessions"] == 0 and m["rule.cited.unused-rule.sessions_in_words"] == 0
+    assert 'This is a proxy for "the rule was used", not proof' in md
+    assert "  - decision-protocol.md: 2, in own words 2 (latest: " in md and "  - unused-rule.md: 0\n" in md

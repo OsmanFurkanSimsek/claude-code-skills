@@ -179,6 +179,21 @@ anything"). Neither changes anything; their findings become candidates like any 
      since <Last run>"); no helper, no transcript reading. A point a listed facet backs is a Step 3 candidate (read that
      session in context); a new one gets its item or a verdict. Record each verdict under "Checked, no action".
 
+## Step 1c - Still needed? (only after a model change)
+
+A new model may no longer need the scaffolding built for the one before it. Compare the ledger's `Main model:` line
+(`references/ledger-format.md`) with `model.dominant` in `scan.json`. No line yet: write `model.dominant` there, no
+count. Same model: nothing to do. A different model: run
+`python "<this skill>/scripts/scan.py" --days 30 --still-needed --out "<scratchpad>/still-needed.md" --json "<scratchpad>/still-needed.json"`.
+Under 10 sessions on the new model there (`model.sessions.<model>.count`): one line, "Still needed: too early (<n>
+sessions on <model>)", nothing else. Otherwise read its section "6b. Still needed?": every hook in the settings with
+its catches (it blocked or sent back), the sessions they touched and its input rewrites, and every rule file with the
+sessions that name it (a proxy for use, not proof). Read 3 raw cases of every non-zero hook and rule before believing
+it: a real mistake caught, or a false block? A hook with no catch and no rewrite, a rule no session names, or one with
+only false cases is a deletion candidate in Step 5: one question each, with "keep" and "look again at the next model"
+among its options; a "no record" zero proves nothing, so say so in its question. This step never removes anything.
+After the answers, set `Main model:` to the new model.
+
 ## Step 2 - Check the past before the new
 
 For every ledger item, in this order:

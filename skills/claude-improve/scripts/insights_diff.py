@@ -78,7 +78,11 @@ def main():
     reports = sorted(glob.glob(os.path.join(a.usage_dir, "report-*.html")))
     new = a.new or (reports[-1] if reports else None)
     if not new:
-        sys.exit("no report-*.html in " + a.usage_dir)
+        # Claude Code's own 30-day cleanup can empty the folder: a normal state, so exit 0 (the quick path chains on it).
+        msg = "no report-*.html in " + a.usage_dir + ": nothing to judge"
+        open(a.out, "w", encoding="utf-8").write("# /insights since the last review\n\n" + msg + "\n")
+        print("insights_diff: " + msg, file=sys.stderr)
+        return
     prev = a.prev or next((r for r in reversed(reports) if os.path.basename(r) < os.path.basename(new)), None)
     out_dir = os.path.dirname(os.path.abspath(a.out))
     src_new = open(new, encoding="utf-8", errors="replace").read()

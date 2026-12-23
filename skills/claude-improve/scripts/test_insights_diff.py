@@ -89,6 +89,11 @@ class InsightsDiff(unittest.TestCase):
         self.run_diff(A, "--seed")
         self.assertNotIn("s0000000", self.run_diff(A))
 
+    def test_no_report_is_not_an_error(self):
+        out = self.run_diff(A)                                      # run_diff fails on a non-zero exit
+        self.assertIn("nothing to judge", out)
+        self.assertFalse(os.path.exists(self.state))
+
     def test_test_runs_and_no_save(self):
         self.report("report-2026-10-09-100000.html", 1)
         self.session("tmp00000", "2026-10-09T13:00:00Z", 1, project="C:/Users/x/AppData/Local/Temp/claude/scratch")

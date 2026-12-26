@@ -32,7 +32,7 @@ Main model: <model id>
 ```
 
 `Main model:` is the model id the hooks and rule files were last judged for (SKILL.md Step 1c), as `scan.json` names it
-(`model.dominant`: the model most main sessions in the window ran on). The review sets it, never the owner: on the
+(`model.dominant`: the model most main sessions in the window ran on, scripted `claude -p` runs left out). The review sets it, never the owner: on the
 first run without the line, to the window's `model.dominant`; after a model change, to the new model once the Step 1c
 questions are answered (a "too early" run leaves it as it is). It is what the next run compares with to see a change.
 

@@ -948,7 +948,7 @@ def main():
             del sessions[sid]; empty_sessions += 1
             s = None
         if s is not None:
-            s["cost"] = cost; s["models"] = cost_models; s["toolsearch"] = ts_n
+            s["cost"] = cost; s["models"] = cost_models; s["toolsearch"] = ts_n; s["pm"] = print_mode
             for ts, tok, phrase in ([] if print_mode else continue_stops(conv, sid, since, end, handover)):
                 cont_asks.append((s["project"], sid, ts, tok, phrase))
             for bt in stop_pm:
@@ -1081,7 +1081,9 @@ def main():
         gw_err.update(x.get("api_errs") or {})
     counts = C()                       # raw count behind every .per_week key, for the ledger's Since Done: tallies
     # Step 1c: each session's main model (most replies in the window), and the model most sessions ran on
-    mdl_sessions = C(max(sorted(x["mdl"]), key=x["mdl"].get) for x in S if x.get("mdl"))
+    # `claude -p` runs name their own model, so they do not count (12-26: 49 scripted runs on 5.5 hid his 12 on 5.6)
+    mdl_sessions = C(max(sorted(x["mdl"]), key=x["mdl"].get) for x in S if x.get("mdl") and not x.get("pm"))
+    scripted = sum(1 for x in S if x.get("pm"))
     dominant = max(sorted(mdl_sessions), key=mdl_sessions.get) if mdl_sessions else ""
     still = {"model.dominant": dominant, "model.dominant.sessions": mdl_sessions[dominant] if dominant else 0}
     still.update({"model.sessions." + k + ".count": v for k, v in mdl_sessions.items()})
@@ -1213,7 +1215,8 @@ def main():
     P("- Main-session tokens by model: " + ", ".join(f"{k} {v/1e6:,.0f}M" for k, v in model_tok.most_common(5)))
     P("- Main model per session (the model of most of its replies in the window; synthetic replies left out): "
       + (", ".join(f"{k} {v}" for k, v in sorted(mdl_sessions.items(), key=lambda kv: (-kv[1], kv[0]))) or "none")
-      + (f"; dominant: {dominant} ({mdl_sessions[dominant]} of {len(S)} sessions)" if dominant else ""))
+      + (f"; dominant: {dominant} ({mdl_sessions[dominant]} of {len(S) - scripted} sessions)" if dominant else "")
+      + (f"; {scripted} scripted `claude -p` sessions left out" if scripted else ""))
     P("")
     P("## 2. Tool failures")
     P(f"- Tool calls: {sum(tool_calls.values())}; errors by tool: " + ", ".join(f"{k} {v}" for k, v in tool_err.most_common(10)))

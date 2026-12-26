@@ -419,6 +419,17 @@ def new_projects(tmp_path, files, folder="-work-proj"):
     return d
 
 
+def test_scripted_runs_do_not_decide_the_main_model(tmp_path):
+    def scripted(ts, mid):                  # `claude -p` writes entrypoint sdk-cli on its rows
+        return json.dumps(dict(json.loads(reply_m(ts, mid, "claude-old")), entrypoint="sdk-cli"))
+    new_projects(tmp_path, {
+        "sa": [reply_m("2026-10-09T10:00:00Z", "a1", "claude-new")],
+        "p1": [scripted("2026-10-09T10:00:00Z", "p1")], "p2": [scripted("2026-10-09T10:00:00Z", "p2")]})
+    md, m = run_scan(tmp_path)
+    assert m["model.dominant"] == "claude-new" and "model.sessions.claude-old.count" not in m
+    assert "dominant: claude-new (1 of 1 sessions); 2 scripted `claude -p` sessions left out" in md
+
+
 def test_main_model_per_session_and_the_dominant_model(tmp_path):
     new_projects(tmp_path, {
         "sa": [reply_m("2026-10-09T10:00:00Z", "a1", "claude-x"), reply_m("2026-10-09T10:01:00Z", "a2", "claude-x"),
